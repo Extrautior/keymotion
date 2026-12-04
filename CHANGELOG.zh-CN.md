@@ -8,6 +8,14 @@
 
 ## [未发布]
 
+## [1.3.1] - 2026-12-04
+
+两项修复，并更新了应用底层。
+
+### 变更
+
+- **Tauri 2.13**：Keymotion 所基于的框架已更新。
+
 ### 修复
 
 - **时区：** Keymotion 内置的时区数据已更新到最新（IANA 2026f）。古巴在
@@ -81,7 +89,8 @@ Keymotion 换上了 Windows 11 风格的新外观，还带来了新工具：音�
 - **屏幕**：以“…”结尾的歌曲、会议或提醒标题，不再以最小字号绘制。
 - **安装程序**：从 GitHub 在已安装的副本上再次安装 Keymotion 时，不会再关闭**开机时启动 Keymotion**。
 
-[未发布]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.0...develop
+[未发布]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.1...develop
+[1.3.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.0
 [1.2.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.0

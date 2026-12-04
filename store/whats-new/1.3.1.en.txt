@@ -1,0 +1,3 @@
+• Time zones: the time zone data built into Keymotion is current again (IANA 2026f). In Cuba, where the clocks didn't go back on 1 November 2026, calendar events and reminders now show the right time.
+• Live lights on firmware 1.06: when live lights end while the Overview or Lighting page is open, the keyboard shows its own effect again within a few seconds.
+• Up to date underneath: Tauri, the framework Keymotion is built on, is on version 2.13.

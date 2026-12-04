@@ -17,6 +17,14 @@
 
 ## [Не выпущено]
 
+## [1.3.1] - 2026-12-04
+
+Два исправления и обновлённая основа приложения.
+
+### Изменено
+
+- **Tauri 2.13:** основа, на которой построен Keymotion, обновлена.
+
 ### Исправлено
 
 - **Часовые пояса:** встроенные в Keymotion данные о часовых поясах снова
@@ -385,7 +393,8 @@ AK980 PRO стоит новая прошивка AJAZZ 769, Keymotion тепер
   установленной копии больше не выключает **Запускать Keymotion при
   включении компьютера**.
 
-[Не выпущено]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.0...develop
+[Не выпущено]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.1...develop
+[1.3.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.0
 [1.2.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.0
