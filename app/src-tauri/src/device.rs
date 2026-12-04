@@ -1215,6 +1215,10 @@ struct Actor {
     /// When the last live frame went out.
     last_live: Option<Instant>,
     next_mirror: Instant,
+    /// No colour read before this: a live stream just ended and the
+    /// keyboard needs quiet to show its own effect again
+    /// ([`driver::family::mirror_rest_after_live`]).
+    mirror_rest_until: Option<Instant>,
     /// The flash write in progress (shared with [`DeviceHandle`]).
     flash: FlashState,
     screen_hook: ScreenWriteHook,
@@ -1277,6 +1281,7 @@ impl Actor {
             next_live: now,
             last_live: None,
             next_mirror: now,
+            mirror_rest_until: None,
         }
     }
 
@@ -1436,7 +1441,8 @@ impl Actor {
             }
             Request::SetMirror(expect) => {
                 self.mirror = expect;
-                self.next_mirror = Instant::now();
+                let now = Instant::now();
+                self.next_mirror = self.mirror_rest_until.map_or(now, |until| until.max(now));
             }
             Request::SetCalibration(cal) => {
                 tracing::debug!(?cal, "calibration changed");
@@ -2143,12 +2149,20 @@ impl Actor {
     }
 
     /// The live stream ended: tell the family's driver, once, on the handle
-    /// the stream ran on ("04 xx": nothing to do). A handle dropped
-    /// meanwhile took the stream with it.
+    /// the stream ran on ("04 xx": nothing to send, but the mirror rests so
+    /// the keyboard shows its own effect again). A handle dropped meanwhile
+    /// took the stream with it.
     fn end_live(&mut self) {
         let Some(cmd) = self.command.as_mut().filter(|c| c.live) else { return };
         cmd.live = false;
-        if let Err(e) = cmd.driver.live_stopped() {
+        let rest = driver::family::mirror_rest_after_live(cmd.driver.protocol());
+        let ended = cmd.driver.live_stopped();
+        if let Some(rest) = rest {
+            let until = Instant::now() + rest;
+            self.mirror_rest_until = Some(until);
+            self.next_mirror = self.next_mirror.max(until);
+        }
+        if let Err(e) = ended {
             tracing::warn!("live stream end failed: {e}");
             if e.is_transport() {
                 self.command = None;
@@ -3249,6 +3263,20 @@ mod tests {
             a.end_live();
             assert_eq!(a.driver_due(), None);
             assert!(sim.state().sent(cmd::SET_EFFECT).is_empty());
+            assert_eq!(a.mirror_rest_until, None, "\"AA\": the mirror does not rest");
+        }
+
+        #[test]
+        fn turning_the_mirror_on_waits_out_its_rest_after_live_lights() {
+            let dir = TempDir::new("actor-mirror-rest");
+            let (mut a, _sim) = actor(&dir.0, "");
+            let until = Instant::now() + Duration::from_secs(6);
+            a.mirror_rest_until = Some(until);
+            a.handle(Request::SetMirror(Some(MirrorExpect::default())));
+            assert!(a.next_mirror >= until, "the rest is not cut short");
+            a.mirror_rest_until = Some(Instant::now() - Duration::from_secs(1));
+            a.handle(Request::SetMirror(Some(MirrorExpect::default())));
+            assert!(a.next_mirror <= Instant::now(), "a rest that is over delays nothing");
         }
 
         #[test]
