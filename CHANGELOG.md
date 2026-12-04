@@ -14,6 +14,24 @@ are only on GitHub. A change that concerns only one of them says so.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-04
+
+Two fixes, and the app's framework is up to date.
+
+### Changed
+
+- **Tauri 2.13:** the framework Keymotion is built on is updated.
+
+### Fixed
+
+- **Time zones:** the time zone data built into Keymotion is current again
+  (IANA 2026f). In Cuba, where the clocks didn't go back on 1 November 2026,
+  calendar events and reminders now show the right time.
+- **Live lights on firmware 1.06:** when live lights end while the Overview
+  or Lighting page is open, the keyboard shows its own effect again within
+  a few seconds. Before, the page's color preview could keep the last live
+  colors on the keys until you left the page.
+
 ## [1.3.0] - 2026-11-25
 
 The AK980 PRO on AJAZZ's firmware 3.01, in beta, with an optional test guide. Thanks to [@j0p3s](https://github.com/j0p3s) for bringing the new firmware to our attention, trying each beta on their keyboard and sending the reports that shaped this support.
@@ -488,7 +506,8 @@ The first release. It supports the AJAZZ AK980 PRO on Windows.
   something goes wrong, the supported keyboards and the ones that could come
   next, and pages for developers. Settings › About opens it.
 
-[Unreleased]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.0...develop
+[Unreleased]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.1...develop
+[1.3.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.0
 [1.2.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.0

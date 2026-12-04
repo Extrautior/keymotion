@@ -8,6 +8,22 @@
 
 ## [未发布]
 
+## [1.3.1] - 2026-12-04
+
+两项修复，并更新了应用底层。
+
+### 变更
+
+- **Tauri 2.13**：Keymotion 所基于的框架已更新。
+
+### 修复
+
+- **时区：** Keymotion 内置的时区数据已更新到最新（IANA 2026f）。古巴在
+  2026 年 11 月 1 日没有把时钟调回，现在日历活动和提醒会显示正确的时间。
+- **1.06 固件上的实时灯光：** 在“概览”或“灯光”页面打开时实时灯光结束后，
+  键盘会在几秒内重新显示自己的灯效。以前，页面的颜色预览可能会让按键
+  一直保持最后的实时颜色，直到离开该页面。
+
 ## [1.3.0] - 2026-11-25
 
 AJAZZ 固件 3.01 上的 AK980 PRO（测试版），以及可选的测试向导。感谢 [@j0p3s](https://github.com/j0p3s) 让我们注意到新固件、在自己的键盘上试用每个测试版，并发来报告，帮助完成了这项支持。
@@ -73,7 +89,8 @@ Keymotion 换上了 Windows 11 风格的新外观，还带来了新工具：音�
 - **屏幕**：以“…”结尾的歌曲、会议或提醒标题，不再以最小字号绘制。
 - **安装程序**：从 GitHub 在已安装的副本上再次安装 Keymotion 时，不会再关闭**开机时启动 Keymotion**。
 
-[未发布]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.0...develop
+[未发布]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.1...develop
+[1.3.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.0
 [1.2.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.1
 [1.2.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.0
