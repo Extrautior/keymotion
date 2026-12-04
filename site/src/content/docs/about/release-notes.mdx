@@ -1,6 +1,6 @@
 ---
 title: Release notes
-description: Where to read what changed in each Keymotion version, with a short summary of 1.3.0, 1.2.1, 1.2.0, 1.1.0, 1.0.0 and the first release, 0.1.0.
+description: Where to read what changed in each Keymotion version, with a short summary of 1.3.1, 1.3.0, 1.2.1, 1.2.0, 1.1.0, 1.0.0 and the first release, 0.1.0.
 ---
 
 import Screenshot from "~/components/Screenshot.astro";
@@ -24,6 +24,14 @@ From 1.0.0 on, Keymotion has the same version number wherever you got it, and on
 - **When a version arrives.** A new version comes out on GitHub first. The Microsoft Store's copy follows once Microsoft has reviewed it, usually within a day. Both have the same version number and the same notes.
 - **Test versions** (with "-rc" or "-beta" in their number) are only on GitHub.
 - **Only one Keymotion runs at a time.** If both are installed, they use the same settings. Opening the GitHub copy opens the Store's copy instead, and starting with Windows moves to the Store's copy too. A test version doesn't hand over: quit the Store's copy, also from its icon next to the clock, before you open one. Its Settings › About then shows a "GitHub copy" row with a button to Windows' Installed apps, where you can remove the GitHub copy; leave **Also delete my settings and saved data** unticked to keep your settings.
+
+## Keymotion 1.3.1
+
+Two fixes, and the app's framework is up to date.
+
+- **Time zones.** The time zone data built into Keymotion is current again (IANA 2026f). In Cuba, where the clocks didn't go back on 1 November 2026, calendar events and reminders now show the right time.
+- **Live lights on firmware 1.06.** When live lights end while the **Overview** or **Lighting** page is open, the keyboard shows its own effect again within a few seconds. Before, the page's color preview could keep the last live colors on the keys until you left the page.
+- **Up to date underneath.** Tauri, the framework Keymotion is built on, is on version 2.13.
 
 ## Keymotion 1.3.0
 
