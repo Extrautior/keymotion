@@ -17,6 +17,10 @@ ilgilendiren bir değişiklik bunu belirtir.
 - **Saat dilimleri:** Keymotion'ın içindeki saat dilimi bilgileri yeniden
   güncel (IANA 2026f). Saatlerin 1 Kasım 2026'da geri alınmadığı Küba'da
   takvim etkinlikleri ve hatırlatıcılar artık doğru saatte görünür.
+- **1.06 yazılımında canlı ışık:** Genel bakış ya da Işıklar sayfası açıkken
+  canlı ışık bitince klavye birkaç saniye içinde kendi efektine döner.
+  Önceden sayfadaki renk önizlemesi, sayfadan çıkana kadar son canlı
+  renkleri tuşlarda tutabiliyordu.
 
 ## [1.3.0] - 2026-11-25
 

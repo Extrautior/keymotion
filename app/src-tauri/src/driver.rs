@@ -528,6 +528,7 @@ pub mod family {
     use crate::dto::{DeviceReport, KeyActionSupport, KeyboardLimits, LevelRange, MacroBudgetRule, ScreenFrameLimits};
     use kb_devices::Protocol;
     use kb_protocol::sonix::{screen, MAX_LEVEL};
+    use std::time::Duration;
 
     /// "04 xx": measured time per 4 KiB screen page (E1/E4, 2026-11-10).
     pub const FF13_PAGE_MS: u32 = 145;
@@ -589,6 +590,21 @@ pub mod family {
     /// Never for "04 xx": it has nothing to say, and nothing is sent.
     pub fn reports_device(protocol: Protocol) -> bool {
         protocol == Protocol::AjazzAa
+    }
+
+    /// "04 xx": how long the mirror's colour reads wait after a live stream
+    /// ([`mirror_rest_after_live`]).
+    pub const FF13_MIRROR_REST: Duration = Duration::from_secs(6);
+
+    /// How long the mirror's colour reads wait after a live stream ends, so
+    /// the keyboard can show its own effect again. "04 xx" goes back only
+    /// after a few seconds without any command, and a colour read (`04 F5`)
+    /// counts as one: read four times a second, the last live frame stayed
+    /// on the keys. Measured 2026-12-04 on firmware 1.06: back 4.2 to 5.2 s
+    /// after the last frame when nothing was sent, still the last frame
+    /// after 23 s of reads. "AA": not measured, no wait.
+    pub fn mirror_rest_after_live(protocol: Protocol) -> Option<Duration> {
+        (protocol == Protocol::SonixFf13).then_some(FF13_MIRROR_REST)
     }
 
     /// The first upload to the screen may replace the keyboard's clock page
@@ -765,6 +781,14 @@ mod tests {
         let frame = vec![(1, [255, 0, 0]), (2, [0, 0, 255])];
         let (a, b) = both(|d| d.live_frame(frame.clone()), |s| s.realtime_frame(frame.clone()));
         assert_eq!(a, b, "live frame");
+    }
+
+    #[test]
+    fn only_ff13_rests_the_mirror_after_live_lights() {
+        assert_eq!(family::mirror_rest_after_live(Protocol::SonixFf13), Some(family::FF13_MIRROR_REST));
+        assert_eq!(family::mirror_rest_after_live(Protocol::AjazzAa), None);
+        // Measured: back 4.2 to 5.2 s after the last frame.
+        assert!(family::FF13_MIRROR_REST > std::time::Duration::from_millis(5200));
     }
 
     #[test]

@@ -19,6 +19,10 @@ are only on GitHub. A change that concerns only one of them says so.
 - **Time zones:** the time zone data built into Keymotion is current again
   (IANA 2026f). In Cuba, where the clocks didn't go back on 1 November 2026,
   calendar events and reminders now show the right time.
+- **Live lights on firmware 1.06:** when live lights end while the Overview
+  or Lighting page is open, the keyboard shows its own effect again within
+  a few seconds. Before, the page's colour preview could keep the last live
+  colours on the keys until you left the page.
 
 ## [1.3.0] - 2026-11-25
 
