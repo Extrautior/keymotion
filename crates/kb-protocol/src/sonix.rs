@@ -89,9 +89,17 @@ impl Op {
 }
 
 /// Byte sequences that switch the MCU into firmware-update/ISP mode.
-/// Never sent, in any position of the protocol.
-const BOOTLOADER_MAGIC: &[&[u8]] =
-    &[&[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC], &[0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC]];
+/// Never sent, in any position of the protocol. The third is the one
+/// AJAZZ's WebHID driver keeps for its chip type 2 ("248"; its ISP table
+/// lists the first for types 1, 3 and 4, the second for 5 and 255; 8802
+/// notes §5): which chip a keyboard of this family has is not always
+/// known, so it is refused here too (the "AA" family's
+/// `aa::guard::FORBIDDEN` holds the same three).
+const BOOTLOADER_MAGIC: &[&[u8]] = &[
+    &[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC],
+    &[0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC],
+    &[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC],
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Blocked {
@@ -560,16 +568,33 @@ mod tests {
     fn screen_page_guard() {
         assert!(guard_screen_page(&[0u8; screen::PAGE]).is_ok());
         assert_eq!(guard_screen_page(&[0u8; 64]), Err(Blocked::PageLength(64)));
-        let mut p = [0u8; screen::PAGE];
-        p[..8].copy_from_slice(&[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC]);
-        assert_eq!(guard_screen_page(&p), Err(Blocked::BootloaderMagic));
+        for magic in BOOTLOADER_MAGIC {
+            let mut p = [0u8; screen::PAGE];
+            p[..8].copy_from_slice(magic);
+            assert_eq!(guard_screen_page(&p), Err(Blocked::BootloaderMagic), "{magic:02X?}");
+        }
     }
 
     #[test]
     fn guard_blocks_bootloader_everywhere() {
-        let magic = [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC, 0, 0];
-        assert_eq!(guard(&magic, PacketKind::Data), Err(Blocked::BootloaderMagic));
-        assert_eq!(guard(&magic, PacketKind::Header), Err(Blocked::BootloaderMagic));
+        // AJAZZ's WebHID driver's ISP table (8802 notes §5): chip types 1,
+        // 3 and 4 share the first, 5 and 255 the second; type 2 ("248") has
+        // its own, one byte apart from the first.
+        let table: [&[u8]; 3] = [
+            &[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC],
+            &[0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC],
+            &[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC],
+        ];
+        assert_eq!(BOOTLOADER_MAGIC, table, "every sequence of the table, nothing else");
+        assert_eq!(BOOTLOADER_MAGIC, crate::aa::guard::FORBIDDEN.map(|f| f.to_vec()), "the same as the AA family's");
+        for magic in BOOTLOADER_MAGIC {
+            let packet = [*magic, &[0, 0]].concat();
+            assert_eq!(guard(&packet, PacketKind::Data), Err(Blocked::BootloaderMagic), "{magic:02X?}");
+            assert_eq!(guard(&packet, PacketKind::Header), Err(Blocked::BootloaderMagic), "{magic:02X?}");
+        }
+        // One byte off is not the sequence.
+        let near = [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x76, 0x62, 0xCC];
+        assert_eq!(guard(&near, PacketKind::Data), Ok(()));
         assert_eq!(guard(&[0x05, 0xAA, 0x55, 0], PacketKind::Data), Err(Blocked::IspPattern));
         assert_eq!(guard(&[0u8; 65], PacketKind::Data), Err(Blocked::TooLong(65)));
     }

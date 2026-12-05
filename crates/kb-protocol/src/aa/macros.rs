@@ -7,14 +7,16 @@
 //!   flag]`: wait `delay` ms after the entry; `flag` bit 7 is press (1) or
 //!   release (0), `B0`/`30` a key, `90`/`10` a mouse button.
 //!
-//! The macro memory is three flash pages (`0xA000–0xABFF`, [`AREA_LEN`]);
-//! the Fn layer follows and then firmware code, which a write past the end
-//! would erase (protocol notes §F.2, §F.8). A write sends the table and the
-//! blocks as one image ([`MacroImage::bytes`]) from address 0 upwards, with
-//! a chunk starting exactly on 1024 and 2048 so the firmware erases each
-//! page before it programs it (`frame::paged_chunks`); nothing is sent
-//! twice. Macro names are not stored on the keyboard.
+//! On firmware 769 the macro memory is three flash pages (`0xA000–0xABFF`,
+//! [`AREA_LEN`]); the Fn layer follows and then firmware code, which a
+//! write past the end would erase (protocol notes §F.2, §F.8). Other
+//! keyboards get what they vouch for ([`area`]). A write sends the table
+//! and the blocks as one image ([`MacroImage::bytes`]) from address 0
+//! upwards, with a chunk starting exactly on 1024 and 2048 so the firmware
+//! erases each page before it programs it (`frame::paged_chunks`); nothing
+//! is sent twice. Macro names are not stored on the keyboard.
 
+use super::info::DeviceInfo;
 use super::CodecError;
 use crate::sonix::keymap::is_key_usage;
 use crate::sonix::macros::{MacroStep, StepKind};
@@ -30,10 +32,11 @@ pub const BLOCKS_AT: u16 = 400;
 /// Bytes of macro memory: three flash pages. Nothing is ever written past
 /// it (the guard's limit for `25`).
 pub const AREA_LEN: usize = 0x0C00;
-/// Bytes of blocks when the keyboard reports less memory than this: what
-/// AJAZZ's WebHID driver keeps this keyboard to (the table not counted).
-/// Its 56-byte chunks never start a chunk on 1024, so it never reaches the
-/// second page; [`capacity`] goes further.
+/// Bytes of blocks AJAZZ's WebHID driver writes to a keyboard that does
+/// not vouch for the memory it reports, the AK980 PRO included (the table
+/// not counted). Its 56-byte chunks never start a chunk on 1024, so it
+/// never reaches the second page; [`area`] goes further where the keyboard
+/// vouches for more, and on firmware 769.
 pub const CAPACITY: usize = 512;
 /// Shortest pause after an entry, except the last.
 pub const MIN_DELAY_MS: u16 = 5;
@@ -138,11 +141,29 @@ impl MacroImage {
     }
 }
 
-/// Bytes of blocks a keyboard reporting `macro_space_size` bytes of macro
-/// memory takes: that memory, at most [`AREA_LEN`], less the table, and at
-/// least [`CAPACITY`]. 2672 on firmware 769 (3072 reported).
-pub fn capacity(macro_space_size: u16) -> usize {
-    usize::from(macro_space_size).min(AREA_LEN).saturating_sub(TABLE_LEN).max(CAPACITY)
+/// Bytes of macro memory, the table included, that the driver reads and
+/// writes on a keyboard: never past the three pages ([`AREA_LEN`]), and
+/// never less than the table and [`CAPACITY`] (912 bytes).
+///
+/// The reported [`DeviceInfo::macro_space_size`] counts only where the
+/// keyboard vouches for it, as AJAZZ's WebHID driver has it (`fX`, 8802
+/// notes §3.7): byte 1 of the device information is 1. Else that driver
+/// writes 512 bytes of blocks, and so does this one: past them, an untried
+/// firmware may keep anything (on 769 a write past its tables erased code,
+/// §F.2). Firmware 769 is the exception: its byte 1 is 0, but its code
+/// shows three pages of macro memory (§F.1), and its keyboards keep the
+/// 2672 bytes of blocks they always had.
+pub fn area(info: &DeviceInfo) -> usize {
+    let trusted = info.macro_space_flag == 1 || info.is_firmware_769();
+    let reported = if trusted { usize::from(info.macro_space_size) } else { 0 };
+    reported.clamp(TABLE_LEN + CAPACITY, AREA_LEN)
+}
+
+/// Bytes of blocks a write may hold on a keyboard: its macro memory
+/// ([`area`]) less the table. 2672 on firmware 769, 512 on a keyboard that
+/// does not vouch for the size it reports.
+pub fn capacity(info: &DeviceInfo) -> usize {
+    area(info) - TABLE_LEN
 }
 
 /// Bytes `macros` macros with `entries` entries in total take (headers and
@@ -205,6 +226,7 @@ pub fn decode_entries(body: &[u8]) -> Vec<AaMacroEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aa::info;
 
     fn tap(code: u8, delay: u16) -> [MacroStep; 2] {
         [MacroStep::new(StepKind::KeyDown, code, delay), MacroStep::new(StepKind::KeyUp, code, delay)]
@@ -294,23 +316,64 @@ mod tests {
         assert!(encode(&vec![vec![]; 100], CAPACITY).is_ok());
     }
 
+    /// The device information of `pid`/`version` with byte 1 `flag`,
+    /// reporting `size` bytes of macro memory.
+    fn device(pid: u16, version: u16, flag: u8, size: u16) -> DeviceInfo {
+        let mut d = [0u8; info::LEN];
+        d[..info::FIRMWARE_769_CABLE.len()].copy_from_slice(&info::FIRMWARE_769_CABLE);
+        d[1] = flag;
+        d[2..4].copy_from_slice(&size.to_le_bytes());
+        d[6..8].copy_from_slice(&pid.to_le_bytes());
+        d[8..10].copy_from_slice(&version.to_le_bytes());
+        DeviceInfo::parse(&d).unwrap()
+    }
+
     #[test]
     fn the_whole_macro_memory_of_firmware_769() {
-        // 3072 bytes reported: 2672 bytes of blocks after the table.
-        assert_eq!(capacity(0x0C00), 2672);
+        // 3072 bytes reported, byte 1 = 0: firmware 769 all the same (its
+        // code was read), 2672 bytes of blocks after the table.
+        let fw769 = device(0x8039, 0x0301, 0, 0x0C00);
+        assert_eq!((area(&fw769), capacity(&fw769)), (0x0C00, 2672));
         // Less reported: never under the WebHID driver's 512; more: never
         // past the three pages.
-        assert_eq!((capacity(0), capacity(912), capacity(0xFFFF)), (512, 512, 2672));
+        let sizes = [0u16, 912, 0xFFFF].map(|size| capacity(&device(0x8039, 0x0301, 0, size)));
+        assert_eq!(sizes, [512, 512, 2672]);
         let entry = AaMacroEntry { delay_ms: 10, code: 4, flag: flag::KEY_DOWN };
         // One macro of 667 entries: 4 + 2668 = 2672 bytes, the image ends
         // exactly at the end of the third page.
-        let full = encode(&[vec![entry; 667]], capacity(0x0C00)).unwrap();
+        let full = encode(&[vec![entry; 667]], capacity(&fw769)).unwrap();
         assert_eq!(full.bytes().len(), AREA_LEN);
         assert!(matches!(
-            encode(&[vec![entry; 668]], capacity(0x0C00)),
+            encode(&[vec![entry; 668]], capacity(&fw769)),
             Err(CodecError::TooLarge { bytes: 2676, limit: 2672, .. })
         ));
         // A capacity past the area is cut to it.
         assert!(encode(&[vec![entry; 668]], 10_000).is_err());
+    }
+
+    #[test]
+    fn other_keyboards_get_more_than_512_bytes_only_when_they_vouch_for_it() {
+        // The AK980 V2 PRO (8802, 1.29) or a patched 769 (3.02), reporting
+        // 3072 bytes: byte 1 = 1 vouches for them; anything else does not,
+        // and the WebHID driver's 512 bytes of blocks it is (912 in all).
+        for (pid, version) in [(0x8802u16, 0x0129u16), (0x8039, 0x0302)] {
+            let vouched = device(pid, version, 1, 0x0C00);
+            assert_eq!((area(&vouched), capacity(&vouched)), (0x0C00, 2672), "{pid:04X} {version:04X}");
+            for flag in [0u8, 2, 0xFF] {
+                let not = device(pid, version, flag, 0x0C00);
+                assert_eq!((area(&not), capacity(&not)), (912, CAPACITY), "{pid:04X} {version:04X} {flag}");
+            }
+            // Vouched for, the size still keeps to 912–3072.
+            assert_eq!(capacity(&device(pid, version, 1, 0)), CAPACITY);
+            assert_eq!(capacity(&device(pid, version, 1, 1024)), 624);
+            assert_eq!(area(&device(pid, version, 1, 37376)), AREA_LEN, "the AK980 MAX's 37376");
+        }
+        // Firmware 769 that vouches for its memory: the same 3072.
+        assert_eq!(area(&device(0x8039, 0x0301, 1, 0x0C00)), AREA_LEN);
+        // 128 entries do not fit 512 bytes.
+        let entry = AaMacroEntry { delay_ms: 10, code: 4, flag: flag::KEY_DOWN };
+        let not = device(0x8802, 0x0129, 0, 0x0C00);
+        assert!(matches!(encode(&[vec![entry; 128]], capacity(&not)), Err(CodecError::TooLarge { limit: 512, .. })));
+        assert!(encode(&[vec![entry; 127]], capacity(&not)).is_ok());
     }
 }

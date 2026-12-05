@@ -39,15 +39,39 @@ pub mod page {
     /// Run by AJAZZ's host program, not the firmware: never written.
     pub const EXTRA_FUNCTION: u8 = 0x05;
     pub const MACRO: u8 = 0x06;
+    /// "CB", a combination key; one of the V2 PRO's advanced keys.
     pub const COMBO: u8 = 0x07;
+    // AJAZZ's advanced keys, by the names its WebHID driver gives them
+    // (protocol notes §4.7; 8802 notes §3.7, §3.8). Set up in AJAZZ's own
+    // software and stored in the keymap tables like any entry; this crate
+    // never writes one, only keeps it where it was read.
+    pub const DKS: u8 = 0x08;
+    pub const MT: u8 = 0x09;
+    pub const TGL: u8 = 0x0A;
+    pub const SOCD: u8 = 0x0B;
+    pub const RS: u8 = 0x0C;
     /// A firmware function, id in p1–p3 (big-endian).
     pub const FUNC: u8 = 0x0D;
+    pub const END: u8 = 0x0E;
+    pub const MPT: u8 = 0x0F;
+    pub const GAMEPAD: u8 = 0x10;
     /// Pages from 0x80 up: two firmware functions (frameVersion 1 boards).
     pub const FUNC_V2: u8 = 0x80;
 }
 
-/// Pages the AK980 PRO's tables are expected to hold (§4.7): anything else
-/// on a fresh read means the board is not what this driver knows.
+/// AJAZZ's advanced-key and gamepad pages, 8–12 and 14–16 (the combination
+/// key, CB, is [`page::COMBO`]). The AK980 V2 PRO's driver offers SOCD, MT,
+/// TGL and CB (8802 notes §3.8). Known, so that a keyboard set up in
+/// AJAZZ's software is not refused every write; never written:
+/// [`super::guard::guard_keymap`] lets an entry onto one of these pages
+/// only where the fresh read had it.
+pub const ADVANCED: [u8; 8] =
+    [page::DKS, page::MT, page::TGL, page::SOCD, page::RS, page::END, page::MPT, page::GAMEPAD];
+
+/// Pages an "AA" keyboard's tables are expected to hold (§4.7): the ones
+/// this crate writes, the firmware's and AJAZZ's own (kept where they
+/// are, [`ADVANCED`] among them). Anything else on a fresh read means the
+/// board is not what this driver knows.
 pub fn is_known_page(p: u8) -> bool {
     matches!(
         p,
@@ -59,7 +83,8 @@ pub fn is_known_page(p: u8) -> bool {
             | page::MACRO
             | page::COMBO
             | page::FUNC
-    ) || p >= page::FUNC_V2
+    ) || ADVANCED.contains(&p)
+        || p >= page::FUNC_V2
 }
 
 /// Firmware functions that reset the keyboard, enter a test or calibration
@@ -330,8 +355,23 @@ mod tests {
         for p in [0u8, 1, 2, 3, 5, 6, 7, 13, 0x80, 0xFF] {
             assert!(is_known_page(p), "{p}");
         }
-        for p in [4u8, 8, 9, 12, 14, 15, 0x7F] {
+        // AJAZZ's advanced keys (SOCD 11, MT 9, TGL 10 on the V2 PRO) and
+        // the rest of its pages up to GAMEPAD (16).
+        for p in (8u8..=12).chain(14..=16) {
+            assert!(is_known_page(p) && ADVANCED.contains(&p), "{p}");
+        }
+        assert_eq!((page::MT, page::TGL, page::SOCD, page::GAMEPAD), (9, 10, 11, 16));
+        for p in [4u8, 0x11, 0x12, 0x40, 0x7F] {
             assert!(!is_known_page(p), "{p}");
+        }
+        // Never an action of this crate: they stay as they are.
+        for e in [
+            [page::MT, 0x01, 0x04, 0x00],
+            [page::SOCD, 0x04, 0x07, 0x00],
+            [page::TGL, 3, 0, 0],
+            [page::GAMEPAD, 1, 2, 3],
+        ] {
+            assert_eq!(decode(e), Binding::Raw(e), "{e:02X?}");
         }
         let mut t = [0u8; LEN];
         set_entry(&mut t, 76, [2, 0, 0x28, 0]);
