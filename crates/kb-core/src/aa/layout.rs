@@ -10,8 +10,9 @@ use kb_protocol::aa::keymap;
 use kb_protocol::sonix::keymap::FN_USAGE;
 
 /// Keymap slots of the knob (volume up, volume down, mute in the web hub's
-/// key table). Kept as read: AJAZZ's WebHID driver offers no knob
-/// remapping for this keyboard.
+/// key table). Kept as read on every model: AJAZZ's WebHID driver offers no
+/// knob remapping for the AK980 PRO, nor for the AK980 V2 PRO on 0x8802
+/// (its settings for 0x8803 do, and these slots stay as read there too).
 pub const KNOB_SLOTS: [u8; 3] = [13, 14, 15];
 
 /// Highest "AA" index (128 slots).
@@ -170,5 +171,18 @@ mod tests {
         let mut m = ak980().clone();
         m.geometry = None;
         assert!(matches!(AaLayout::from_model(&m), Err(LayoutError::NoGeometry { .. })));
+    }
+
+    #[test]
+    fn the_v2_pro_translates_like_the_ak980_pro_and_keeps_the_knob_slots() {
+        let v2 = kb_devices::catalogue().unwrap().iter().find(|m| m.id == "ajazz-ak980-v2-pro").unwrap();
+        assert!(!v2.has_knob);
+        let (l, ak980) = (AaLayout::from_model(v2).unwrap(), AaLayout::from_model(ak980()).unwrap());
+        assert_eq!(l.model(), "ajazz-ak980-v2-pro");
+        assert_eq!((l.keys(), l.fn_slot(), l.indicators()), (ak980.keys(), ak980.fn_slot(), ak980.indicators()));
+        assert_eq!(l.factory_base(), ak980.factory_base());
+        // No knob drawn, but slots 13–15 stay as read all the same (0x8803
+        // has knob keys there).
+        assert!(KNOB_SLOTS.iter().all(|&s| l.is_protected(s) && l.led(s).is_none()));
     }
 }

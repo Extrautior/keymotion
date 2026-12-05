@@ -76,10 +76,17 @@ capabilities = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock"
 verified = false
 verified_firmware = []
 
+# The 2.4 GHz receiver; nothing is sent to it yet. Its product string is
+# checked as on the cable: other makers' receivers (AULA, Womier, ABKO…) and
+# AJAZZ's own for other boards ("2.4G Dongle") report the same IDs. This
+# one names itself "AJAZZ AK980 PRO 2.4G" (AJAZZ's driver settings; read on
+# firmware 769's by another project). A receiver by another name, or none,
+# is offered "Request support" instead of being shown as this keyboard.
 [[modes]]
 kind = "dongle"
 vid = 0x0C45
 pid = 0xFEFE
+product_contains = "AK980 PRO"
 command_usage_page = 0xFF60
 capabilities = ["lighting", "clock", "battery"]
 verified = false

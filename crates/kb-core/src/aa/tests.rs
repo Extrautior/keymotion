@@ -2146,3 +2146,129 @@ fn the_simulator_catches_a_screen_packet_sent_too_early() {
         let _ = port.write(&w);
     }
 }
+
+// ------------------------------------------------------------------ the AK980 V2 PRO
+
+/// The AK980 V2 PRO's layout, from its own model file.
+fn v2_pro_layout() -> AaLayout {
+    AaLayout::from_model(Sim::v2_pro_model()).unwrap()
+}
+
+/// A driver on the simulated AK980 V2 PRO, with its USB ids, that passed
+/// the sanity gate.
+fn v2_pro_ready(sim: &Sim) -> AaKeyboard<SimPort> {
+    let mut k = AaKeyboard::new(sim.command(), v2_pro_layout(), Sim::v2_pro_usb());
+    k.set_settle(Duration::ZERO);
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    k
+}
+
+#[test]
+fn the_v2_pro_reads_like_the_ak980_pro_with_its_own_ids() {
+    // The same keys on the same slots: every LED here means what it means
+    // on the AK980 PRO.
+    assert_eq!(v2_pro_layout().keys(), layout().keys());
+    assert_eq!(v2_pro_layout().fn_slot(), Some(FN_AA));
+    let sim = Sim::ak980_v2_pro();
+    let mut k = AaKeyboard::new(sim.command(), v2_pro_layout(), Sim::v2_pro_usb());
+    k.set_settle(Duration::ZERO);
+    let i = k.device_info().unwrap();
+    assert_eq!((i.vid, i.pid, i.version, i.product), (0x0C45, 0x8802, 0x0129, super::sim::V2_PRO_PRODUCT));
+    let snap = k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!((snap.device.pid, snap.device.version, snap.device.product), (0x8802, 0x0129, 14));
+    // The macro memory it reports, and byte 1, which says whether to trust
+    // it, kept as read.
+    assert_eq!((snap.device.macro_space_size, snap.info.0[1]), (3072, 0));
+    // The reads the WebHID driver makes on connect, and nothing else.
+    let cmds: std::collections::BTreeSet<u8> = sim.state().packets.iter().map(|p| p[2]).collect();
+    assert_eq!(cmds.into_iter().collect::<Vec<_>>(), [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1C]);
+    assert_eq!(writes(&sim), 0);
+    assert_eq!(check_sanity(&snap, Sim::v2_pro_usb()), Ok(()));
+    // Under firmware 769's ids it would not be this keyboard: the gate
+    // stays closed.
+    let why: Vec<String> = check_reasons(&snap, Sim::usb()).iter().map(ToString::to_string).collect();
+    assert!(why.iter().any(|r| r == "product id 8802, but the USB device is 8039"), "{why:?}");
+    assert!(why.iter().any(|r| r == "firmware version 0129, but the USB device reports 0301"), "{why:?}");
+}
+
+#[test]
+fn the_v2_pro_takes_the_ak980_pros_writes_on_the_same_paths() {
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+
+    // An effect.
+    k.apply_effect(&red_breath()).unwrap();
+    assert_eq!(sim.state().effect, [7, 0xFF, 0x20, 0x00, 0xFF, 0, 0, 0, 0, 4, 1, 1, 0, 0, 0xAA, 0x55]);
+    assert_eq!(k.effect_settings().unwrap(), (EffectSettings { speed: 1, ..red_breath() }, true));
+
+    // Per-key colours, by LED, on the slots AJAZZ's V2 PRO key list gives.
+    k.apply_per_key([(ENTER, [0xFF, 0, 0]), (ESC, [0, 0xFF, 0]), (W, [0, 0, 0xFF])], 3).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0xFF, 0, 0]);
+        assert_eq!(perkey::get(&s.per_key, 0), [0, 0xFF, 0], "Esc");
+        assert_eq!(perkey::get(&s.per_key, 34), [0, 0, 0xFF], "W");
+        assert_eq!((s.effect[0], s.effect[9]), (effect::MODE_PER_KEY, 3));
+    }
+    let shown = k.read_per_key().unwrap();
+    assert_eq!(shown.iter().find(|(l, _)| *l == ENTER).unwrap().1, [0xFF, 0, 0]);
+
+    // A keymap change: A sends B, no other slot moves.
+    let before = sim.state().keymap.clone();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    let after = sim.state().keymap.clone();
+    assert_eq!(slot(&after, 49), [0x02, 0x00, 0x05, 0x00], "A is slot 49");
+    for s in (0..128u8).filter(|&s| s != 49) {
+        assert_eq!(slot(&after, s), slot(&before, s), "slot {s}");
+    }
+    let map = k.read_keymap(Layer::Base).unwrap();
+    assert_eq!(map.iter().find(|(l, _)| *l == A).unwrap().1, Binding::Action(KeyAction::key(0x05)));
+
+    // A macro.
+    k.write_macros(&[a_macro()]).unwrap();
+    assert_eq!(&sim.state().macros[..4], &[0x90, 0x01, 0x00, 0x00], "pointer 400");
+    let back = k.read_macros().unwrap();
+    assert_eq!(macros::to_steps(&back[0]).unwrap(), a_macro());
+
+    // The clock, a live frame and a still image.
+    k.set_clock(&clock_time()).unwrap();
+    assert_eq!(sim.state().clock.as_deref().map(<[u8]>::len), Some(24));
+    k.realtime_frame([(ENTER, [1, 2, 3])]).unwrap();
+    assert!(sim.state().frames.last().unwrap().0.chunks(4).any(|e| e == [ENTER_AA, 1, 2, 3]));
+    assert_eq!(upload(&sim, &mut k).unwrap().packets, 16);
+
+    // Every write read back as sent, and a full read agrees.
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    let snap = k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!(slot(&snap.keymap.0, 49), [0x02, 0x00, 0x05, 0x00]);
+    assert_eq!(snap.macro_blocks.len(), 1);
+    assert_eq!(snap.device.pid, 0x8802);
+}
+
+#[test]
+fn a_v2_pro_backup_restores_and_another_keyboards_is_refused() {
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    let original = sim.state().clone();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_effect(&red_breath()).unwrap();
+    k.write_per_key([(ENTER, [0xFF, 0, 0])]).unwrap();
+    k.write_macros(&[a_macro()]).unwrap();
+    k.restore(&backup, None).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(s.keymap, original.keymap);
+        assert_eq!(s.effect[..12], original.effect[..12]);
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0, 0, 0]);
+        assert_eq!(&s.macros[..400], &original.macros[..400]);
+    }
+    // An AK980 PRO's backup (firmware 769's ids) is not this keyboard's.
+    let ak980 = ready(&Sim::ak980()).snapshot().unwrap().clone();
+    let n = writes(&sim);
+    assert!(matches!(k.restore(&ak980, None), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+}
