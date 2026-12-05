@@ -71,6 +71,9 @@ Ayarlar USB kablosundan gider; klavye böyle yapılmış.
 > [!NOTE]
 > AJAZZ'ın AK980 PRO için en yeni klavye yazılımı 3.01 ("AK980 Led v2 Firmware 769") farklı bir komut takımı kullanıyor. Keymotion onu USB kablosunda, deneme aşamasında destekliyor: destek yeni ve hâlâ deneniyor; uygulamadaki isteğe bağlı [deneme rehberi](https://cebersaban44-rgb.github.io/keymotion/tr/help/keyboards/#deneme-rehberi) bunu denetlememize yardım ediyor. AJAZZ eski yazılıma dönmenin bir yolunu sunmuyor; bu yüzden onu yalnızca Keymotion için kurmayın. [SSS'de ayrıntılar](https://cebersaban44-rgb.github.io/keymotion/tr/help/faq/#ajazzın-en-yeni-klavye-yazılımını-kurmalı-mıyım).
 
+> [!NOTE]
+> **AJAZZ AK980 V2 PRO**, USB'de kendini "AJAZZ AK980 V2 PRO" diye bildiren, AK980 PRO'dan başka bir klavyedir ve 3.01 klavye yazılımıyla aynı komutları kullanır. Keymotion onu USB kablosunda, deneme aşamasında destekliyor. Henüz kimse onda denemedi; uygulamadaki isteğe bağlı [deneme rehberi](https://cebersaban44-rgb.github.io/keymotion/tr/help/keyboards/#deneme-rehberi) bunu denetlememize yardım ediyor. [Neler çalışıyor](https://cebersaban44-rgb.github.io/keymotion/tr/help/keyboards/#ak980-v2-pro-deneme-aşamasında).
+
 ### Aynı altyapı, henüz denenmedi
 
 Bu klavyeleri gerçek klavyelerde ölçen başka açık kaynak projelere göre, hepsi AK980 PRO ile aynı komutları kullanıyor görünüyor. Keymotion henüz bunlarla çalışmıyor: bir klavye ancak biri onu denedikten sonra eklenir, çünkü klavyeyi güvende tutan sınırlar modelden modele değişiyor.

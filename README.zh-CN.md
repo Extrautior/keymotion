@@ -77,6 +77,9 @@ Keymotion 已在黑爵 AK980 V2（带屏版）上测试。基于同一平台的�
 > [!NOTE]
 > 黑爵为 AK980 PRO 推出的最新固件 3.01（“AK980 Led v2 Firmware 769”）使用另一套命令。Keymotion 以测试版形式支持它，需通过 USB 数据线连接：这项支持是新的，仍在测试中，应用里可选的[测试向导](https://cebersaban44-rgb.github.io/keymotion/zh-cn/help/keyboards/#测试向导)能帮我们检查它。黑爵没有提供退回旧固件的方法，所以不要只为了 Keymotion 而安装它。[详见常见问题](https://cebersaban44-rgb.github.io/keymotion/zh-cn/help/faq/#要安装黑爵最新的固件吗)。
 
+> [!NOTE]
+> **黑爵 AK980 V2 PRO** 通过 USB 报告的名称是“AJAZZ AK980 V2 PRO”，它和 AK980 PRO 是两款键盘，使用的命令和 3.01 固件相同。Keymotion 以测试版形式支持它，需通过 USB 数据线连接。还没有人在这款键盘上试过，应用里可选的[测试向导](https://cebersaban44-rgb.github.io/keymotion/zh-cn/help/keyboards/#测试向导)能帮我们检查它。[支持哪些功能](https://cebersaban44-rgb.github.io/keymotion/zh-cn/help/keyboards/#ak980-v2-pro测试版)。
+
 ### 同一平台，尚未测试
 
 根据其他开源项目在实物键盘上的测量结果，这些键盘似乎与黑爵 AK980 V2（带屏版）使用相同的指令。Keymotion 目前还不支持它们：只有在有人实际试过之后，才会添加一款键盘，因为保证键盘安全的各项限制因型号而异。
