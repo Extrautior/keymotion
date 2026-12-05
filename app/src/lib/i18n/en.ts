@@ -2049,6 +2049,7 @@ export const en = {
   "sc.cancelUpload": "Stop upload",
   "sc.cancelUpload.busy": "Stopping",
   "sc.warn.unprovenAa": "This keyboard firmware takes at most {max} frames.",
+  "sc.warn.stillOnlyAa": "This keyboard firmware takes a still picture only: an animation shows its first frame.",
   "sc.live.clock.title": "Let the live screen upload?",
   "sc.live.clock.body": "The live screen has a card for the keyboard's screen. On this keyboard firmware, the first upload may replace the keyboard's clock page. On firmware 3.01 it comes back only after a full reset (Fn+Space), which also puts your key mapping back to the factory one.",
   "sc.live.clock.go": "Upload cards",

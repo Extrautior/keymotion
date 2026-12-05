@@ -1984,6 +1984,7 @@ export const zhCN: Partial<Messages> = {
   "sc.cancelUpload": "停止上传",
   "sc.cancelUpload.busy": "正在停止",
   "sc.warn.unprovenAa": "这个固件最多接受 {max} 帧。",
+  "sc.warn.stillOnlyAa": "这个固件只接受静态图片：动画只显示第一帧。",
   "sc.live.clock.title": "允许实时屏幕上传吗？",
   "sc.live.clock.body": "实时屏幕有一张要显示在键盘屏幕上的卡片。在这个固件上，第一次上传可能会替换键盘的时钟页。在 3.01 固件上，之后只有完全恢复出厂设置（Fn+空格键）才能让它回来，这也会把你的自定义按键恢复为出厂设置。",
   "sc.live.clock.go": "上传卡片",

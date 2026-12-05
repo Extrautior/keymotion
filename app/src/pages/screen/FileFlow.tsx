@@ -322,7 +322,8 @@ function FileEditor({ source, onPrepared }: { source: Source; onPrepared: (p: Pr
 
       <EditFooter frames={p.frames.length} loopMs={loopMs} preparing={preparing} onPreview={runPreview} />
 
-      {p.clipped && <Hint tone="warn">{t("sc.warn.clipped")}</Hint>}
+      {/* A keyboard that takes a still picture only: the hint below says so (this one names 140 frames). */}
+      {p.clipped && screen.maxFrames > 1 && <Hint tone="warn">{t("sc.warn.clipped")}</Hint>}
       <UnprovenHint frames={p.frames.length} />
       {error && <Hint tone="error">{error}</Hint>}
     </>

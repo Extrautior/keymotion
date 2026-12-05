@@ -88,8 +88,12 @@ impl Op {
     }
 }
 
-/// Byte sequences that switch the MCU into firmware-update/ISP mode.
-/// Never sent, in any position of the protocol. The third is the one
+/// Byte sequences that switch the MCU into firmware-update/ISP mode. No
+/// packet or screen page starts with one: [`guard`] and
+/// [`guard_screen_page`] look at the start of each and refuse it there.
+/// They do not look further in (unlike the "AA" family's guard, which
+/// refuses one at any offset); the encoders' own tests show no valid
+/// packet starts with one. The third is the one
 /// AJAZZ's WebHID driver keeps for its chip type 2 ("248"; its ISP table
 /// lists the first for types 1, 3 and 4, the second for 5 and 255; 8802
 /// notes §5): which chip a keyboard of this family has is not always

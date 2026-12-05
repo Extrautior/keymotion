@@ -102,6 +102,40 @@ fn the_firmware_status_byte_is_only_noted() {
 }
 
 #[test]
+fn an_untried_firmware_waiting_for_an_update_is_not_written() {
+    // On any firmware but 769, byte 32 is AJAZZ's "firmware status": 1
+    // makes AJAZZ's driver stop and offer an update. The gate closes.
+    let usb = UsbIdentity { pid: 0x8802, release: 0x0129 };
+    let sim = Sim::ak980();
+    {
+        let mut s = sim.state();
+        s.info[6..8].copy_from_slice(&usb.pid.to_le_bytes());
+        s.info[8..10].copy_from_slice(&usb.release.to_le_bytes());
+        s.info[32] = 1;
+    }
+    let mut k = AaKeyboard::new(sim.command(), layout(), usb);
+    k.set_settle(Duration::ZERO);
+    let snap = k.read_all().unwrap();
+    assert!(!k.is_sane());
+    let why = k.sanity_reasons();
+    assert!(why.len() == 1 && why[0].contains("waiting for a firmware update"), "{why:?}");
+    assert!(why[0].contains("byte 32 is 1"), "{why:?}");
+    assert_eq!(check_reasons(&snap, usb), [SanityReason::FirmwareStatus { status: 1 }]);
+    assert_eq!(check_reasons(&snap, usb)[0].kind(), "firmware-status");
+    let n = writes(&sim);
+    assert!(matches!(k.apply_effect(&red_breath()), Err(AaError::NotSane(_))));
+    assert!(matches!(k.write_per_key([(ENTER, [1, 2, 3])]), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+    // Any other value too; 0 opens the gate again.
+    sim.state().info[32] = 2;
+    k.read_all().unwrap();
+    assert!(!k.is_sane());
+    sim.state().info[32] = 0;
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+}
+
+#[test]
 fn no_read_goes_out_before_the_device_information() {
     // A single read on a fresh driver asks the device information first.
     let sim = Sim::ak980();
@@ -990,6 +1024,66 @@ fn a_keymap_the_keyboard_did_not_keep_is_an_error() {
     assert!(k.settling().is_some_and(|d| d > Duration::from_secs(50)));
 }
 
+/// The 512-byte table the keyboard was last sent with write `c`, as sent
+/// (before the firmware fills anything in).
+fn written_table(sim: &Sim, c: u8) -> Vec<u8> {
+    let mut t = vec![0u8; keymap::LEN];
+    for p in sim.state().sent(c) {
+        let (len, addr) = (usize::from(p[3]), usize::from(u16::from_le_bytes([p[4], p[5]])));
+        t[addr..addr + len].copy_from_slice(&p[9..9 + len]);
+    }
+    t
+}
+
+#[test]
+fn an_untried_firmware_gets_the_factory_entry_itself_on_the_base_layer() {
+    // That `00 00 00 00` comes back as the factory entry was seen on 769
+    // and the MK87 only. On another firmware the base layer gets the
+    // model's own usage written out: A is `02 00 04 00`.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [2, 0, 4, 0]);
+    assert_eq!(slot(&sim.state().keymap, 49), [2, 0, 4, 0]);
+    // Its own factory entry already: nothing to write.
+    let n = sim.state().sent(cmd::SET_KEYMAP).len();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(sim.state().sent(cmd::SET_KEYMAP).len(), n);
+    // Erased flash a stopped write left: the key's usage written out; the
+    // Fn key and the knob (no usage of their own in the model) keep the
+    // zeros the firmware fills in.
+    {
+        let mut s = sim.state();
+        for erased in [49u8, FN_AA, 13] {
+            keymap::set_entry(&mut s.keymap, erased, keymap::ERASED);
+        }
+    }
+    k.read_all().unwrap();
+    k.apply_keymap(Layer::Base, [(ENTER, KeyAction::key(0x05))]).unwrap();
+    let w = written_table(&sim, cmd::SET_KEYMAP);
+    assert_eq!((slot(&w, 49), slot(&w, FN_AA), slot(&w, 13)), ([2, 0, 4, 0], [0; 4], [0; 4]));
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    // A restore whose backup holds `00 00 00 00` for a key: written out too.
+    let mut backup = k.snapshot().unwrap().clone();
+    keymap::set_entry(&mut backup.keymap.0, 49, [0; 4]);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x06))]).unwrap();
+    k.restore(&backup, None).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [2, 0, 4, 0]);
+    // The Fn layer keeps `00 00 00 00` (its factory entries are the
+    // keyboard's own).
+    k.apply_keymap(Layer::Fn, [(W, KeyAction::Consumer(0xE9))]).unwrap();
+    k.apply_keymap(Layer::Fn, [(W, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_FN_KEYMAP), 34), [0; 4]);
+
+    // Firmware 769 as before: `00 00 00 00`, filled in by the firmware.
+    let sim = Sim::ak980();
+    let mut k = ready(&sim);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [0; 4]);
+    assert_eq!(slot(&sim.state().keymap, 49), [2, 0, 4, 0]);
+}
+
 #[test]
 fn advanced_keys_set_up_in_ajazz_software_stay_and_block_nothing() {
     // SOCD on W and S, MT on A, TGL on D (the V2 PRO's advanced keys, 8802
@@ -1298,6 +1392,85 @@ fn another_board_gets_more_than_912_bytes_of_macros_only_when_it_vouches_for_the
     assert_eq!(other_board(0x8039, 0x0301, 0).1.macro_capacity(), 2672);
     assert_eq!(other_board(0x8039, 0x0302, 0).1.macro_capacity(), 512);
     assert_eq!(other_board(0x8039, 0x0302, 1).1.macro_capacity(), 2672);
+    // A smaller size it vouches for counts too.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 1);
+    sim.state().info[2..4].copy_from_slice(&600u16.to_le_bytes());
+    k.read_all().unwrap();
+    assert_eq!(k.macro_capacity(), 200);
+    assert!(matches!(k.write_macros(&[vec![step; 50]]), Err(AaError::TooLarge { limit: 200, .. })));
+    k.write_macros(&[vec![step; 49]]).unwrap();
+    assert_eq!(macro_write_ends(&sim).iter().max(), Some(&600));
+}
+
+#[test]
+fn the_macro_memory_is_the_one_the_gate_saw() {
+    // The full read found a keyboard that does not vouch for its 3072
+    // bytes; a later poll of the device information says it does. The
+    // gate checked the stored macros against 912 bytes: writes keep to
+    // them until the next full read.
+    let step = MacroStep::new(StepKind::KeyDown, 0x04, 10);
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    sim.state().info[1] = 1;
+    assert_eq!(k.device_info().unwrap().macro_space_flag, 1);
+    assert_eq!(k.macro_capacity(), 512);
+    assert!(matches!(k.write_macros(&[vec![step; 200]]), Err(AaError::TooLarge { limit: 512, .. })));
+    k.read_all().unwrap();
+    assert_eq!(k.macro_capacity(), 2672, "the next full read");
+    // And the other way round: vouched for at the full read, not later.
+    sim.state().info[1] = 0;
+    k.device_info().unwrap();
+    assert_eq!(k.macro_capacity(), 2672);
+    k.write_macros(&[vec![step; 200]]).unwrap();
+    assert!(k.is_sane());
+}
+
+#[test]
+fn a_macro_image_past_the_macro_memory_is_never_sent() {
+    // Belt and braces: the encoder keeps to the capacity already; an image
+    // that does not is refused before anything goes out.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    let entry = AaMacroEntry { delay_ms: 10, code: 4, flag: macros::flag::KEY_DOWN };
+    let img = macros::encode(&[vec![entry; 200]], 2672).unwrap();
+    assert_eq!(img.bytes().len(), 1204);
+    let r = k.put_macros(&img);
+    assert!(matches!(r, Err(AaError::Invalid(CodecError::Range { value: 1204, max: 912, .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_MACROS).is_empty());
+    assert!(k.is_sane());
+}
+
+#[test]
+fn a_forbidden_sequence_in_a_later_chunk_stops_the_write_before_the_first() {
+    // A macro made in another program, kept byte for byte: two entries
+    // that read as the chip type 2 ISP sequence, in chunk 8 of the image.
+    // Before, chunks 0–7 went out (the first erases the table's page) and
+    // the write stopped half-way.
+    let isp = [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC];
+    let sim = Sim::ak980();
+    let mut k = ready(&sim);
+    let before = sim.state().macros.clone();
+    let foreign = vec![
+        AaMacroEntry::from_bytes([isp[0], isp[1], isp[2], isp[3]]),
+        AaMacroEntry::from_bytes([isp[4], isp[5], isp[6], isp[7]]),
+    ];
+    let r = k.write_macro_entries(&[foreign]);
+    assert!(matches!(r, Err(AaError::Blocked(Blocked::Forbidden { .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_MACROS).is_empty(), "not even the first chunk");
+    assert_eq!(sim.state().macros, before);
+    assert!(k.is_sane(), "nothing was written: the gate stays open");
+
+    // Two firmware functions side by side in the keymap (slots no key
+    // reaches, in chunk 8), kept as read: a change elsewhere is refused
+    // whole, nothing sent.
+    let sim = Sim::ak980();
+    keymap::set_entry(&mut sim.state().keymap, 120, [isp[0], isp[1], isp[2], isp[3]]);
+    keymap::set_entry(&mut sim.state().keymap, 121, [isp[4], isp[5], isp[6], isp[7]]);
+    let mut k = ready(&sim);
+    let before = sim.state().keymap.clone();
+    let r = k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]);
+    assert!(matches!(r, Err(AaError::Blocked(Blocked::Forbidden { .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_KEYMAP).is_empty());
+    assert_eq!(sim.state().keymap, before);
+    assert!(k.is_sane());
 }
 
 // ------------------------------------------------------------------ clock
@@ -1762,6 +1935,23 @@ fn screen_limits() {
     let mut k = ready(&sim);
     let r = k.upload_screen(&mut sim.display(), &still, |_, _| {}, &AtomicBool::new(false));
     assert!(matches!(r, Err(AaError::Unsupported(_))));
+
+    // An untried firmware that reports no frame limit: a still picture
+    // only, never an animation past a limit nobody knows.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    sim.state().tft_frames = 0;
+    assert_eq!(k.device_info().unwrap().tft_max_frames, 0);
+    let two = ScreenAnimation::new(vec![(Frame::filled(0), 50); 2]).unwrap();
+    let r = k.upload_screen(&mut sim.display(), &two, |_, _| {}, &AtomicBool::new(false));
+    assert!(matches!(r, Err(AaError::Invalid(CodecError::Range { max: 1, .. }))), "{r:?}");
+    assert!(sim.state().screen.is_empty(), "nothing sent");
+    k.upload_screen(&mut sim.display(), &still, |_, _| {}, &AtomicBool::new(false)).unwrap();
+    // Firmware 769 without one keeps the 140 it always had.
+    let sim = Sim::ak980();
+    sim.state().tft_frames = 0;
+    let mut k = ready(&sim);
+    let thirty = ScreenAnimation::new(vec![(Frame::filled(0), 50); 30]).unwrap();
+    k.upload_screen(&mut sim.display(), &thirty, |_, _| {}, &AtomicBool::new(false)).unwrap();
 }
 
 // ------------------------------------------------------------------ backup

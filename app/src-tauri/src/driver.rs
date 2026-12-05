@@ -939,6 +939,7 @@ mod tests {
         assert_eq!(max(None), 140);
         assert_eq!(max(Some(&report(Some(120)))), 120);
         assert_eq!(max(Some(&report(Some(142)))), 140, "never above the app's limit");
+        assert_eq!(max(Some(&report(Some(1)))), 1, "an untried firmware without a limit: a still picture");
         assert_eq!(family::limits(Protocol::AjazzAa, None).macro_budget, crate::dto::MacroBudgetRule::Aa512);
     }
 
