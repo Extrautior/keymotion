@@ -95,9 +95,16 @@ pub fn write_limit(c: u8) -> Option<usize> {
 
 /// Byte sequences that put a SONiX MCU into its bootloader (ISP mode):
 /// the 769 updater's "CheckDeviceCmd" (its constant sits in the 769
-/// firmware) and the generic SONiX one. Never sent, at any offset.
-pub const FORBIDDEN: [[u8; 8]; 2] =
-    [[0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC], [0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC]];
+/// firmware), the generic SONiX one, and the one AJAZZ's WebHID driver
+/// keeps for its chip type 2 ("248"; its ISP table lists the first for
+/// types 1, 3 and 4, the second for 5 and 255; 8802 notes §5). Which chip
+/// an untried board has is not known, so none of them is ever sent, at
+/// any offset, to any "AA" keyboard.
+pub const FORBIDDEN: [[u8; 8]; 3] = [
+    [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC],
+    [0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC],
+    [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC],
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Blocked {
@@ -264,8 +271,10 @@ fn screen_packet(p: &[u8]) -> Result<(), Blocked> {
 /// itself ([`keymap::decode`] gives an action): the factory function
 /// `00 00 00 00`, "disabled", and well-formed keyboard, consumer, mouse
 /// and macro entries. FUNC (0x0D), FUNC_V2 (≥ 0x80), host-program (5) and
-/// combo (7) entries, any other page, and parameters the encoder would
-/// refuse are only ever kept where the fresh read had them. Slots 126–127
+/// combo (7) entries, AJAZZ's advanced keys ([`keymap::ADVANCED`]), any
+/// other page, and parameters the encoder would refuse are only ever kept
+/// where the fresh read had them (an unchanged entry passes, whatever its
+/// page). Slots 126–127
 /// (where some boards keep an `AA 55` tail) never change.
 ///
 /// `factory` is the layer's factory table when known (`1C` for the Fn
@@ -582,6 +591,34 @@ mod tests {
     }
 
     #[test]
+    fn every_sequence_of_the_vendor_isp_table_is_forbidden() {
+        // AJAZZ's WebHID driver's ISP table (8802 notes §5): chip types 1,
+        // 3 and 4 share the first, 5 and 255 the third; type 2 ("248") has
+        // its own, one byte apart from the first.
+        let table = [
+            [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x71, 0x62, 0xCC],
+            [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC],
+            [0xAA, 0x55, 0xA5, 0x5A, 0xFF, 0x00, 0x33, 0xCC],
+        ];
+        for seq in table {
+            assert!(FORBIDDEN.contains(&seq), "{seq:02X?}");
+            assert_eq!(find_forbidden(&[&[0u8, 7][..], &seq].concat()), Some(2), "{seq:02X?}");
+        }
+        assert_eq!(FORBIDDEN.len(), table.len(), "nothing else");
+        // The type-2 sequence as the data of a per-key write, an otherwise
+        // allowed packet: refused.
+        let mut data = [0u8; 56];
+        data[20..28].copy_from_slice(&table[1]);
+        assert_eq!(
+            guard(Channel::Command, &packet(cmd::SET_PER_KEY, 56, &data)),
+            Err(Blocked::Forbidden { offset: 29 })
+        );
+        // One byte off is not the sequence.
+        data[25] = 0x76;
+        assert_eq!(guard(Channel::Command, &packet(cmd::SET_PER_KEY, 56, &data)), Ok(()));
+    }
+
+    #[test]
     fn wrong_lengths_and_markers_are_blocked() {
         assert_eq!(guard(Channel::Command, &[0u8; 64]), Err(Blocked::Length { len: 64, expected: 65 }));
         assert_eq!(guard(Channel::Command, &[0u8; 66]), Err(Blocked::Length { len: 66, expected: 65 }));
@@ -696,6 +733,31 @@ mod tests {
         new[510] = 0;
         assert_eq!(guard_keymap(&fresh, &new, None), Err(Blocked::Tail(127)));
         assert_eq!(guard_keymap(&fresh[..508], &fresh, None), Err(Blocked::TableLength(508)));
+    }
+
+    #[test]
+    fn advanced_keys_set_up_in_ajazz_software_stay_where_they_were() {
+        // MT, TGL, SOCD and the other advanced pages in slots 40–47.
+        let factory = table();
+        let mut fresh = factory;
+        let advanced: Vec<(u8, [u8; 4])> =
+            keymap::ADVANCED.iter().enumerate().map(|(i, &p)| (40 + i as u8, [p, 1, 4, 0])).collect();
+        for &(slot, e) in &advanced {
+            keymap::set_entry(&mut fresh, slot, e);
+        }
+        // A change to another key passes, whatever pages the table holds.
+        let mut new = fresh;
+        keymap::set_entry(&mut new, 0, [2, 0, 5, 0]);
+        assert_eq!(guard_keymap(&fresh, &new, Some(&factory)), Ok(()));
+        // None is ever moved, changed or added.
+        for &(slot, e) in &advanced {
+            let mut new = fresh;
+            keymap::set_entry(&mut new, 10, e);
+            assert_eq!(guard_keymap(&fresh, &new, None), Err(Blocked::NewEntry { slot: 10, page: e[0] }));
+            let mut new = fresh;
+            keymap::set_entry(&mut new, slot, [e[0], 2, 4, 0]);
+            assert_eq!(guard_keymap(&fresh, &new, None), Err(Blocked::NewEntry { slot, page: e[0] }));
+        }
     }
 
     #[test]

@@ -665,10 +665,12 @@ impl<P: OutputPort> AaKeyboard<P> {
         self.port
     }
 
-    /// Bytes of macro blocks a write may hold: the memory the keyboard
-    /// reports, within its three pages ([`macros::capacity`]).
+    /// Bytes of macro blocks a write may hold ([`macros::capacity`]): the
+    /// memory the keyboard reports where it vouches for it, and on firmware
+    /// 769, within the three pages; else AJAZZ's 512 ([`macros::CAPACITY`],
+    /// also before the device information is known).
     pub fn macro_capacity(&self) -> usize {
-        macros::capacity(self.info.map_or(0, |i| i.macro_space_size))
+        self.info.as_ref().map_or(macros::CAPACITY, macros::capacity)
     }
 
     // ---------------------------------------------------------------- gates
@@ -1171,9 +1173,11 @@ impl<P: OutputPort> AaKeyboard<P> {
 
     /// Store per-key colours by LED: the whole table, every entry with its
     /// own index in front, every key of the layout with its colour (black
-    /// when not given) and black where no key is. **Writes flash.** Shown
-    /// in effect modes 20, 21 and 128 once an effect write made the colour
-    /// the custom one ([`Self::apply_per_key`] does both).
+    /// when not given), and where no key is the colour bytes the fresh read
+    /// found ([`perkey::keep_other_slots`]: a flag some boards keep in the
+    /// last bytes survives). **Writes flash.** Shown in effect modes 20, 21
+    /// and 128 once an effect write made the colour the custom one
+    /// ([`Self::apply_per_key`] does both).
     pub fn write_per_key(&mut self, colors: impl IntoIterator<Item = (u8, Rgb)>) -> Result<()> {
         self.ensure_writable()?;
         let mut want = [None; perkey::SLOTS];
@@ -1186,7 +1190,14 @@ impl<P: OutputPort> AaKeyboard<P> {
         for k in self.layout.keys() {
             perkey::set(&mut table, k.aa, want[usize::from(k.aa)].unwrap_or([0, 0, 0]));
         }
+        self.keep_other_per_key_slots(&mut table, &fresh);
         self.put_per_key(&fresh, &table)
+    }
+
+    /// Slots of a per-key table that are no key of the layout get the
+    /// colour bytes `fresh` holds there ([`perkey::keep_other_slots`]).
+    fn keep_other_per_key_slots(&self, table: &mut [u8], fresh: &[u8]) {
+        perkey::keep_other_slots(table, fresh, |slot| self.layout.led(slot).is_some());
     }
 
     /// Write a whole per-key table and read it back; nothing is written
@@ -1482,7 +1493,9 @@ impl<P: OutputPort> AaKeyboard<P> {
     /// longer holds, say) keep the keyboard's entry and are listed in the
     /// report; so are the Fn key, the knob and the keymap table tails. The
     /// per-key table goes back whole, every entry with its own index (an
-    /// entry the backup held without it was dark, and goes back black).
+    /// entry the backup held without it was dark, and goes back black);
+    /// slots that are no key keep what the keyboard holds, as in
+    /// [`Self::write_per_key`].
     ///
     /// The backup's effect colour is used when the backup knew it
     /// ([`AaSnapshot::effect_color`]), else `effect_color`. With neither,
@@ -1525,7 +1538,8 @@ impl<P: OutputPort> AaKeyboard<P> {
         let mut guessed = false;
         let effect = self.plan_effect(backup, fresh_effect, effect_color, &mut guessed)?;
 
-        let per_key = perkey::well_formed(&backup.per_key.0);
+        let mut per_key = perkey::well_formed(&backup.per_key.0);
+        self.keep_other_per_key_slots(&mut per_key, &fresh_per_key);
         guard::guard_per_key(&per_key)?;
 
         let saved_macros = backup.macros();
@@ -1548,7 +1562,9 @@ impl<P: OutputPort> AaKeyboard<P> {
         }
         // Unless the keyboard shows the same already (a dark entry and a
         // black one look alike).
-        if per_key != perkey::well_formed(&fresh_per_key) {
+        let mut shown_now = perkey::well_formed(&fresh_per_key);
+        self.keep_other_per_key_slots(&mut shown_now, &fresh_per_key);
+        if per_key != shown_now {
             let r = self.put_per_key(&fresh_per_key, &per_key);
             record(&mut report, "per-key table", r)?;
         }
