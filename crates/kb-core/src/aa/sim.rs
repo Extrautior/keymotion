@@ -708,7 +708,8 @@ impl Sim {
     /// formats, and how firmware 0x0129 itself behaves nobody has seen.
     /// The macro memory it reports is 769's (3072 bytes) with byte 1 at 0,
     /// which tells AJAZZ's driver not to trust it (protocol notes,
-    /// research/protokol-aa-8802.md §3.7).
+    /// research/protokol-aa-8802.md §3.7), and the driver here neither
+    /// (`macros::area`: 912 bytes).
     pub fn ak980_v2_pro() -> Self {
         let sim = Self::new(Self::v2_pro_model());
         {

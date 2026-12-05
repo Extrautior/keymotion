@@ -2272,3 +2272,112 @@ fn a_v2_pro_backup_restores_and_another_keyboards_is_refused() {
     assert!(matches!(k.restore(&ak980, None), Err(AaError::NotSane(_))));
     assert_eq!(writes(&sim), n, "nothing written");
 }
+
+// ------------------------------------------------------------------ the AK980 V2 PRO and the write safety rules
+
+/// Where each `25` write chunk sent to `sim` so far ends.
+fn v2_pro_macro_ends(sim: &Sim) -> Vec<usize> {
+    sim.state()
+        .sent(cmd::SET_MACROS)
+        .iter()
+        .map(|w| usize::from(u16::from_le_bytes([w[4], w[5]])) + usize::from(w[3]))
+        .collect()
+}
+
+#[test]
+fn the_v2_pro_keeps_to_912_bytes_of_macros_unless_it_vouches_for_more() {
+    let step = MacroStep::new(StepKind::KeyDown, 0x04, 10);
+    // As simulated: 3072 bytes reported, byte 1 = 0. AJAZZ's WebHID driver
+    // writes 512 bytes of blocks to this board, and so does this one.
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+    let info = *k.info().unwrap();
+    assert_eq!((info.macro_space_flag, info.macro_space_size), (0, 3072));
+    assert_eq!((macros::area(&info), macros::capacity(&info), k.macro_capacity()), (912, 512, 512));
+    let n = sim.state().packets.len();
+    assert!(matches!(k.write_macros(&[vec![step; 128]]), Err(AaError::TooLarge { limit: 512, .. })));
+    assert_eq!(sim.state().packets.len(), n, "nothing sent");
+    k.write_macros(&[vec![step; 127]]).unwrap();
+    assert_eq!(v2_pro_macro_ends(&sim).iter().max(), Some(&912));
+    assert_eq!(k.read_macros().unwrap()[0].len(), 127);
+    // A block past 912, left by a tool that took the 3072 bytes at their
+    // word: past this keyboard's macro memory, so a reason not to write.
+    {
+        let mut s = sim.state();
+        s.macros[4..8].copy_from_slice(&1000u32.to_le_bytes());
+        s.macros[1000..1008].copy_from_slice(&[2, 0, 0, 0, 10, 0, 4, 0xB0]);
+    }
+    k.read_all().unwrap();
+    assert!(!k.is_sane());
+    let why = k.sanity_reasons();
+    assert!(why.iter().any(|r| r.contains("macro slot 1 at address 1000")), "{why:?}");
+    let n = writes(&sim);
+    assert!(matches!(k.apply_effect(&red_breath()), Err(AaError::NotSane(_))));
+    assert!(matches!(k.write_macros(&[a_macro()]), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+
+    // Byte 1 = 1: the board vouches for its 3072 bytes, as AJAZZ's driver
+    // has it, and the blocks may reach the third page.
+    let sim = Sim::ak980_v2_pro();
+    sim.state().info[1] = 1;
+    let mut k = v2_pro_ready(&sim);
+    assert_eq!(k.macro_capacity(), 2672);
+    k.write_macros(&[vec![step; 300], vec![step; 300]]).unwrap();
+    assert!(v2_pro_macro_ends(&sim).iter().any(|&e| e > 2048));
+    assert_eq!(k.read_macros().unwrap()[1].len(), 300);
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+}
+
+#[test]
+fn a_v2_pro_per_key_write_keeps_the_flag_in_its_last_bytes() {
+    // `AA 55` in bytes 510–511, as a 0x88xx sibling (the NUT87) keeps it;
+    // whether the V2 PRO does is not known.
+    let sim = Sim::ak980_v2_pro();
+    sim.state().per_key[508..].copy_from_slice(&[127, 0, 0xAA, 0x55]);
+    let mut k = v2_pro_ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    k.apply_per_key([(ENTER, [0xFF, 0, 0]), (ESC, [0, 0xFF, 0])], 5).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0xFF, 0, 0]);
+        assert_eq!(perkey::get(&s.per_key, 0), [0, 0xFF, 0]);
+        assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55], "bytes 510–511 survive");
+        assert!(perkey::is_well_formed(&s.per_key));
+    }
+    // And a restore of the backup keeps them too.
+    k.restore(&backup, None).unwrap();
+    let s = sim.state();
+    assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0, 0, 0]);
+    assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55]);
+}
+
+#[test]
+fn an_advanced_key_on_the_v2_pro_blocks_nothing_and_stays() {
+    // MT on A and SOCD on W, set up in AJAZZ's software (the V2 PRO's
+    // advanced keys, 8802 notes §3.8).
+    let mt = [page::MT, 1, 4, 0];
+    let socd = [page::SOCD, 50, 0, 0];
+    let sim = Sim::ak980_v2_pro();
+    {
+        let mut s = sim.state();
+        keymap::set_entry(&mut s.keymap, 49, mt);
+        keymap::set_entry(&mut s.keymap, 34, socd);
+    }
+    // The gate passes (it refused every write before).
+    let mut k = v2_pro_ready(&sim);
+    let base = k.read_keymap(Layer::Base).unwrap();
+    assert_eq!(base.iter().find(|(l, _)| *l == A).unwrap().1, Binding::Raw(mt));
+    // A keymap write to another key keeps both where they are.
+    k.apply_keymap(Layer::Base, [(ENTER, KeyAction::key(0x05))]).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(slot(&s.keymap, ENTER_AA), [0x02, 0x00, 0x05, 0x00]);
+        assert_eq!((slot(&s.keymap, 49), slot(&s.keymap, 34)), (mt, socd));
+    }
+    // Every other write goes too, and a full read still passes.
+    k.apply_effect(&red_breath()).unwrap();
+    k.write_macros(&[a_macro()]).unwrap();
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!(slot(&sim.state().keymap, 49), mt);
+}
