@@ -34,9 +34,9 @@ are only on GitHub. A change that concerns only one of them says so.
   keyboards**.
 - **A 2.4 GHz receiver on its own:** when what you plugged in looks like a
   2.4 GHz receiver Keymotion doesn't know, the **This keyboard isn't
-  supported yet** card says to connect the keyboard with its USB cable and set
-  the switch on the back to the middle, and **Request support** notes that it
-  looks like a receiver.
+  supported yet** card says to connect the keyboard with its USB cable and, if
+  it has a connection switch, set it to USB; **Request support** notes that
+  it looks like a receiver.
 
 ### Changed
 

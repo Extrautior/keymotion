@@ -33,8 +33,9 @@ ilgilendiren bir değişiklik bunu belirtir.
   **Desteklenen klavyeler** altında listeler.
 - **Yalnız 2.4 GHz alıcı takılıysa:** taktığınız şey Keymotion'ın tanımadığı
   bir 2.4 GHz alıcıya benziyorsa **Bu klavye henüz desteklenmiyor** kartı
-  klavyeyi USB kablosuyla bağlayıp arkadaki anahtarı ortaya almanızı söyler;
-  **Destek iste** de bunun bir alıcıya benzediğini not eder.
+  klavyeyi USB kablosuyla bağlamanızı, bağlantı anahtarı varsa onu USB
+  konumuna almanızı söyler; **Destek iste** de bunun bir alıcıya benzediğini
+  not eder.
 
 ### Değişenler
 
