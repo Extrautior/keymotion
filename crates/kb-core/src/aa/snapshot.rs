@@ -47,6 +47,10 @@ impl<'de> Deserialize<'de> for Hex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
     pub rom_size: u8,
+    /// Byte 1 ([`DeviceInfo::macro_space_flag`]); 0 in backups taken
+    /// before it was recorded, as on firmware 769.
+    #[serde(default)]
+    pub macro_space_flag: u8,
     pub macro_space_size: u16,
     pub vid: u16,
     pub pid: u16,
@@ -75,6 +79,7 @@ impl From<DeviceInfo> for DeviceRecord {
     fn from(i: DeviceInfo) -> Self {
         Self {
             rom_size: i.rom_size,
+            macro_space_flag: i.macro_space_flag,
             macro_space_size: i.macro_space_size,
             vid: i.vid,
             pid: i.pid,
@@ -204,13 +209,13 @@ impl AaSnapshot {
     }
 }
 
-/// Highest macro address the driver reads: the memory the keyboard reports,
-/// at least the table and the 512 bytes AJAZZ's WebHID driver writes, at
-/// most the three pages of macro memory ([`macros::AREA_LEN`]). Writes
-/// stay within [`macros::capacity`].
+/// Highest macro address the driver reads, and the end of the memory a
+/// macro write may reach ([`macros::area`]): what the keyboard reports
+/// where it vouches for it (and on firmware 769), else the table and the
+/// 512 bytes AJAZZ's WebHID driver writes. A block past it is a reason not
+/// to write ([`check`]), so reads, the gate and writes agree on one memory.
 pub(crate) fn macro_limit(info: &DeviceInfo) -> u64 {
-    let reported = usize::from(info.macro_space_size).max(macros::TABLE_LEN + macros::CAPACITY);
-    reported.min(macros::AREA_LEN) as u64
+    macros::area(info) as u64
 }
 
 /// Whether a block of `len` bytes at `addr` lies inside the macro memory
