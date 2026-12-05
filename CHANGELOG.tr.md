@@ -23,7 +23,9 @@ ilgilendiren bir değişiklik bunu belirtir.
   Genel bakış onu **Deneme aşamasında** diye işaretler ve Keymotion 3.01
   yazılımındaki özeni gösterir: yazabilmeden önce yedek, oturumun ilk
   yazmasından önce **Klavye yazılımı denenmedi** sorusu ve her kaydın geri
-  okunması. 2.4 GHz alıcısı ve Bluetooth üzerinden Keymotion hiçbir şey
+  okunması. Klavye ekranının kaç kare aldığını söylemiyorsa Keymotion
+  yalnız durağan resim yükler; bir yazılım güncellemesi beklediğini
+  söylüyorsa Keymotion onu yalnızca okur. 2.4 GHz alıcısı ve Bluetooth üzerinden Keymotion hiçbir şey
   göndermez. Klavyenin bilgilerini gönderen
   [@MrFancyBugg](https://github.com/MrFancyBugg)'a teşekkürler.
 - **AK980 V2 PRO'da deneme rehberi:** isteğe bağlı deneme rehberi bu klavyede

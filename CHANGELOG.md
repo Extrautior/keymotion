@@ -25,6 +25,9 @@ are only on GitHub. A change that concerns only one of them says so.
   the Overview mark it **In beta**, and Keymotion takes the same care as on
   firmware 3.01: a backup before it can write, the **Untested firmware**
   question before the first write of a session, and every save read back.
+  If the keyboard doesn't say how many frames its screen takes, Keymotion
+  uploads still pictures only; if it says it is waiting for a firmware
+  update, Keymotion only reads it.
   Over its 2.4 GHz receiver and Bluetooth, Keymotion sends nothing. Thanks to
   [@MrFancyBugg](https://github.com/MrFancyBugg) for sending its details.
 - **Test guide on the AK980 V2 PRO:** the optional test guide is offered on
