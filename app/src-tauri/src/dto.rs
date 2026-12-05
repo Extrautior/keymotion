@@ -464,7 +464,9 @@ pub struct DeviceReport {
     /// Battery level (%).
     pub battery: Option<u8>,
     pub charge: Option<ChargeState>,
-    /// Frames its screen takes (the "AA" `tftMaxFrames`).
+    /// Frames an upload to its screen may hold: the "AA" `tftMaxFrames`,
+    /// at most 140; 1 (a still picture) when a firmware other than 769
+    /// reports none.
     pub screen_max_frames: Option<u32>,
 }
 

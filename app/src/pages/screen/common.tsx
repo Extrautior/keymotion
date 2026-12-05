@@ -313,16 +313,14 @@ export function Hint({ tone, children }: { tone: "warn" | "note" | "usb" | "erro
 }
 
 /** Frames not proven on this kind of keyboard: past 135 on a "04 xx" one;
- *  on an "AA" one, the limit the keyboard reports. */
+ *  on an "AA" one, the limit the keyboard reports, or a still picture only
+ *  when an untried firmware reports none (one frame). */
 export function UnprovenHint({ frames }: { frames: number }) {
   const t = useT();
   const screen = useScreenLimits();
   if (frames <= screen.provenFrames) return null;
-  return (
-    <Hint tone="note">
-      {screen.provenFrames === 0 ? t("sc.warn.unprovenAa", { max: screen.maxFrames }) : t("sc.warn.unproven")}
-    </Hint>
-  );
+  const aa = screen.maxFrames === 1 ? t("sc.warn.stillOnlyAa") : t("sc.warn.unprovenAa", { max: screen.maxFrames });
+  return <Hint tone="note">{screen.provenFrames === 0 ? aa : t("sc.warn.unproven")}</Hint>;
 }
 
 /** What an upload does to the keyboard's two pages: only the GIF page on a

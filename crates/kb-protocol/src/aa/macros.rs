@@ -142,26 +142,31 @@ impl MacroImage {
 }
 
 /// Bytes of macro memory, the table included, that the driver reads and
-/// writes on a keyboard: never past the three pages ([`AREA_LEN`]), and
-/// never less than the table and [`CAPACITY`] (912 bytes).
+/// writes on a keyboard; never past the three pages ([`AREA_LEN`]).
 ///
 /// The reported [`DeviceInfo::macro_space_size`] counts only where the
 /// keyboard vouches for it, as AJAZZ's WebHID driver has it (`fX`, 8802
-/// notes §3.7): byte 1 of the device information is 1. Else that driver
-/// writes 512 bytes of blocks, and so does this one: past them, an untried
-/// firmware may keep anything (on 769 a write past its tables erased code,
-/// §F.2). Firmware 769 is the exception: its byte 1 is 0, but its code
-/// shows three pages of macro memory (§F.1), and its keyboards keep the
-/// 2672 bytes of blocks they always had.
+/// notes §3.7): byte 1 of the device information is 1. Then it counts as
+/// it is, also below 912 (down to the table alone: no blocks). Else that
+/// driver writes 512 bytes of blocks, and so does this one (912 in all):
+/// past them, an untried firmware may keep anything (on 769 a write past
+/// its tables erased code, §F.2). Firmware 769 is the exception: its byte 1
+/// is 0, but its code shows three pages of macro memory (§F.1), and its
+/// keyboards keep what they always had: the size reported, at least 912.
 pub fn area(info: &DeviceInfo) -> usize {
-    let trusted = info.macro_space_flag == 1 || info.is_firmware_769();
-    let reported = if trusted { usize::from(info.macro_space_size) } else { 0 };
-    reported.clamp(TABLE_LEN + CAPACITY, AREA_LEN)
+    let reported = usize::from(info.macro_space_size);
+    if info.is_firmware_769() {
+        reported.clamp(TABLE_LEN + CAPACITY, AREA_LEN)
+    } else if info.macro_space_flag == 1 {
+        reported.clamp(TABLE_LEN, AREA_LEN)
+    } else {
+        TABLE_LEN + CAPACITY
+    }
 }
 
 /// Bytes of blocks a write may hold on a keyboard: its macro memory
 /// ([`area`]) less the table. 2672 on firmware 769, 512 on a keyboard that
-/// does not vouch for the size it reports.
+/// does not vouch for the size it reports, what it vouches for otherwise.
 pub fn capacity(info: &DeviceInfo) -> usize {
     area(info) - TABLE_LEN
 }
@@ -352,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn other_keyboards_get_more_than_512_bytes_only_when_they_vouch_for_it() {
+    fn other_keyboards_get_what_they_vouch_for_else_512_bytes() {
         // The AK980 V2 PRO (8802, 1.29) or a patched 769 (3.02), reporting
         // 3072 bytes: byte 1 = 1 vouches for them; anything else does not,
         // and the WebHID driver's 512 bytes of blocks it is (912 in all).
@@ -363,15 +368,26 @@ mod tests {
                 let not = device(pid, version, flag, 0x0C00);
                 assert_eq!((area(&not), capacity(&not)), (912, CAPACITY), "{pid:04X} {version:04X} {flag}");
             }
-            // Vouched for, the size still keeps to 912–3072.
-            assert_eq!(capacity(&device(pid, version, 1, 0)), CAPACITY);
-            assert_eq!(capacity(&device(pid, version, 1, 1024)), 624);
+            // Vouched for, a smaller size counts too, down to the table
+            // alone (no blocks); a larger one never past the three pages.
+            let vouched = [0u16, 400, 600, 911, 912, 1024, 37376].map(|size| capacity(&device(pid, version, 1, size)));
+            assert_eq!(vouched, [0, 0, 200, 511, 512, 624, 2672], "{pid:04X} {version:04X}");
             assert_eq!(area(&device(pid, version, 1, 37376)), AREA_LEN, "the AK980 MAX's 37376");
+            assert_eq!(area(&device(pid, version, 1, 600)), 600);
         }
-        // Firmware 769 that vouches for its memory: the same 3072.
-        assert_eq!(area(&device(0x8039, 0x0301, 1, 0x0C00)), AREA_LEN);
-        // 128 entries do not fit 512 bytes.
+        // Firmware 769, whatever byte 1 says: the size reported, at least
+        // 912, at most the three pages.
+        for flag in [0u8, 1] {
+            let sizes = [0u16, 600, 0x0C00, 0xFFFF].map(|size| area(&device(0x8039, 0x0301, flag, size)));
+            assert_eq!(sizes, [912, 912, AREA_LEN, AREA_LEN], "byte 1 = {flag}");
+        }
+        // A vouched size too small for a macro takes none, the empty table
+        // only.
         let entry = AaMacroEntry { delay_ms: 10, code: 4, flag: flag::KEY_DOWN };
+        let tiny = device(0x8802, 0x0129, 1, 400);
+        assert!(matches!(encode(&[vec![entry]], capacity(&tiny)), Err(CodecError::TooLarge { limit: 0, .. })));
+        assert_eq!(encode(&[], capacity(&tiny)).unwrap().bytes().len(), TABLE_LEN);
+        // 128 entries do not fit 512 bytes.
         let not = device(0x8802, 0x0129, 0, 0x0C00);
         assert!(matches!(encode(&[vec![entry; 128]], capacity(&not)), Err(CodecError::TooLarge { limit: 512, .. })));
         assert!(encode(&[vec![entry; 127]], capacity(&not)).is_ok());

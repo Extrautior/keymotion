@@ -668,9 +668,20 @@ impl<P: OutputPort> AaKeyboard<P> {
     /// Bytes of macro blocks a write may hold ([`macros::capacity`]): the
     /// memory the keyboard reports where it vouches for it, and on firmware
     /// 769, within the three pages; else AJAZZ's 512 ([`macros::CAPACITY`],
-    /// also before the device information is known).
+    /// also before anything is read). Sized by [`Self::macro_info`], as
+    /// the gate's own look at the macros was.
     pub fn macro_capacity(&self) -> usize {
-        self.info.as_ref().map_or(macros::CAPACITY, macros::capacity)
+        self.macro_info().as_ref().map_or(macros::CAPACITY, macros::capacity)
+    }
+
+    /// The device information the macro memory is sized by: the full
+    /// read's, the one the sanity gate checked the stored macros against
+    /// ([`macros::area`]), until the next full read. Later polls of the
+    /// device information (battery, screen frames) do not change it, so
+    /// reads, the gate and writes keep to one memory. Before a full read:
+    /// the last device information.
+    fn macro_info(&self) -> Option<DeviceInfo> {
+        self.snapshot.as_ref().and_then(AaSnapshot::device_info).or(self.info)
     }
 
     // ---------------------------------------------------------------- gates
@@ -784,20 +795,48 @@ impl<P: OutputPort> AaKeyboard<P> {
         result.map(|()| out)
     }
 
-    /// Send `data` as block `c` from address 0 upwards, one chunk on every
-    /// flash page ([`frame::paged_chunks`]), every chunk echoed; stopped
-    /// before the next chunk when the keyboard reports a reset (counted
-    /// from `resets`).
+    /// The packets of block `c` from address 0 upwards, one chunk on every
+    /// flash page ([`frame::paged_chunks`]), every one passed by the guard
+    /// before any is sent, as a screen upload does. Bytes kept as read (a
+    /// macro made in another program, a backup's entries, firmware
+    /// functions side by side in a keymap) could form a forbidden sequence
+    /// in a later chunk; refused then, nothing goes out, and the page the
+    /// first chunk would erase stays as it was.
+    fn packets(c: u8, data: &[u8]) -> Result<Vec<(frame::Chunk, [u8; frame::WIRE_LEN])>> {
+        frame::paged_chunks(data.len())
+            .into_iter()
+            .map(|ch| {
+                let wire = frame::wire(&frame::request(c, &ch, 0, &data[ch.offset..ch.offset + usize::from(ch.len)]));
+                guard::guard(Channel::Command, &wire)?;
+                Ok((ch, wire))
+            })
+            .collect()
+    }
+
+    /// Send `data` as block `c` ([`Self::packets`]), every chunk echoed;
+    /// stopped before the next chunk when the keyboard reports a reset
+    /// (counted from `resets`).
     fn send(&mut self, c: u8, data: &[u8], resets: u64) -> Result<()> {
+        let packets = Self::packets(c, data)?;
+        self.send_packets(c, data, &packets, resets)
+    }
+
+    /// Send packets [`Self::packets`] made of `data`.
+    fn send_packets(
+        &mut self,
+        c: u8,
+        data: &[u8],
+        packets: &[(frame::Chunk, [u8; frame::WIRE_LEN])],
+        resets: u64,
+    ) -> Result<()> {
         let timeout = self.timeout(c);
-        for ch in frame::paged_chunks(data.len()) {
+        for (ch, wire) in packets {
             if self.watch.resets != resets {
                 return Err(AaError::NotSane(vec![RESET_REASON.into()]));
             }
             let part = &data[ch.offset..ch.offset + usize::from(ch.len)];
-            let wire = frame::wire(&frame::request(c, &ch, 0, part));
             let expect = Expect { cmd: c, addr: ch.addr, echo: Some(part) };
-            exchange(&mut self.port, &wire, &expect, timeout, &mut self.watch)?;
+            exchange(&mut self.port, wire, &expect, timeout, &mut self.watch)?;
         }
         Ok(())
     }
@@ -814,21 +853,24 @@ impl<P: OutputPort> AaKeyboard<P> {
     }
 
     /// Write `data` as block `c` ([`Self::send`]). Refused unless the gate
-    /// is open; waits out the time the keyboard may drop writes, and looks
-    /// at what the keyboard said meanwhile (a reset closes the gate before
-    /// the first, page-erasing chunk). A flash write that fails part-way
-    /// closes the gate: the keyboard holds something between old and new.
+    /// is open and the guard passes every chunk ([`Self::packets`]: a
+    /// refusal sends nothing and leaves the gate as it was); waits out the
+    /// time the keyboard may drop writes, and looks at what the keyboard
+    /// said meanwhile (a reset closes the gate before the first,
+    /// page-erasing chunk). A flash write that fails part-way closes the
+    /// gate: the keyboard holds something between old and new.
     fn write_block(&mut self, c: u8, data: &[u8]) -> Result<()> {
         self.ensure_idle()?;
         self.after_io();
         self.check_writable()?;
+        let packets = Self::packets(c, data)?;
         if self.settling().is_some() {
             self.wait_settled();
             self.take_queued()?;
             self.check_writable()?;
         }
         let resets = self.watch.resets;
-        let result = self.send(c, data, resets);
+        let result = self.send_packets(c, data, &packets, resets);
         self.after_io();
         if result.is_err() && c != cmd::CLOCK && self.watch.resets == resets {
             self.sanity = Some(Err(vec![UNFINISHED_WRITE.into()]));
@@ -940,7 +982,9 @@ impl<P: OutputPort> AaKeyboard<P> {
             macro_blocks,
         };
         if i.firmware_status != 0 {
-            // Not a field of firmware 769 (§F.7): noted, never acted on.
+            // Not a field of firmware 769 (§F.7): noted, never acted on
+            // there. On any other firmware the gate closes (waiting for an
+            // update: `snapshot::Reason::FirmwareStatus`).
             tracing::info!(firmware_status = i.firmware_status, "device information byte 32 is not 0");
         }
         let broken = snapshot::broken_macros(&snap);
@@ -989,9 +1033,10 @@ impl<P: OutputPort> AaKeyboard<P> {
 
     /// The macros the keyboard holds, slot by slot (100 slots; empty = none).
     /// The snapshot takes the fresh table and blocks, as
-    /// [`Self::read_keymap`] does.
+    /// [`Self::read_keymap`] does. The memory read is the gate's
+    /// ([`Self::macro_info`]).
     fn read_macro_slots(&mut self) -> Result<Vec<Vec<AaMacroEntry>>> {
-        let i = self.info.ok_or_else(|| AaError::NotSane(vec![NOTHING_READ.into()]))?;
+        let i = self.macro_info().ok_or_else(|| AaError::NotSane(vec![NOTHING_READ.into()]))?;
         let table = self.read_block(cmd::MACROS, macros::TABLE_LEN, 0, None)?;
         let blocks = self.read_macro_blocks(&table, &i)?;
         let mut slots = vec![Vec::new(); macros::MAX_MACROS];
@@ -1291,7 +1336,39 @@ impl<P: OutputPort> AaKeyboard<P> {
             keymap::set_entry(&mut table, aa, e);
         }
         repair_erased(&mut table);
+        self.explicit_factory(layer, &fresh, &mut table);
         self.put_keymap(layer, &fresh, &table, &factory)
+    }
+
+    /// Whether the keyboard is the AK980 PRO on firmware 769, by the USB
+    /// ids it was opened as (the gate holds its device information to
+    /// them).
+    fn is_firmware_769(&self) -> bool {
+        (self.usb.pid, self.usb.release) == (info::PID_769, info::VERSION_769)
+    }
+
+    /// On a firmware other than 769, every base-layer slot a write gives
+    /// its factory function back (`00 00 00 00` where the fresh read held
+    /// something else, a key set to its default or erased flash repaired)
+    /// gets the factory entry itself: that the firmware fills a zeroed
+    /// entry in was seen on 769 and the MK87 only, and an untried firmware
+    /// that keeps the zeros would leave the key dead. The model's own usage
+    /// ([`AaLayout::factory_base`]) is that entry; a slot it gives no
+    /// ordinary key (the Fn key, the knob, slots no key reaches) keeps the
+    /// zeros. The Fn layer keeps them too: its factory entries are the
+    /// keyboard's own (`1C`), firmware functions among them.
+    fn explicit_factory(&self, layer: Layer, fresh: &[u8], table: &mut [u8]) {
+        if layer != Layer::Base || self.is_firmware_769() {
+            return;
+        }
+        let factory = self.layout.factory_base();
+        for slot in 0..keymap::SLOTS as u8 {
+            let f = keymap::entry(factory, slot);
+            let zeroed = keymap::entry(table, slot) == [0; 4] && keymap::entry(fresh, slot) != [0; 4];
+            if zeroed && matches!(keymap::decode(f), Binding::Action(a) if a != KeyAction::Default) {
+                keymap::set_entry(table, slot, f);
+            }
+        }
     }
 
     /// Write a layer built from `fresh` and read it back; nothing is
@@ -1348,6 +1425,18 @@ impl<P: OutputPort> AaKeyboard<P> {
     /// replug, read it back, press it.
     fn put_macros(&mut self, img: &macros::MacroImage) -> Result<()> {
         let image = img.bytes();
+        // The encoder keeps to [`Self::macro_capacity`] already; checked
+        // again here, where nothing past the gate's macro memory may go.
+        let info = self.macro_info().ok_or_else(|| AaError::NotSane(vec![NOTHING_READ.into()]))?;
+        let area = macros::area(&info);
+        if image.len() > area {
+            return Err(AaError::Invalid(CodecError::Range {
+                field: "macro image",
+                value: image.len() as u32,
+                min: macros::TABLE_LEN as u32,
+                max: area as u32,
+            }));
+        }
         self.write_block(cmd::SET_MACROS, &image)?;
         let back = self.read_back(cmd::MACROS, image.len(), "macros")?;
         if back != image {
@@ -1438,6 +1527,7 @@ impl<P: OutputPort> AaKeyboard<P> {
         // What the keyboard holds erased (a write that stopped part-way)
         // and the backup cannot give back goes back to its factory entry.
         repair_erased(&mut table);
+        self.explicit_factory(layer, fresh, &mut table);
         table
     }
 
@@ -1640,7 +1730,8 @@ impl<P: OutputPort> AaKeyboard<P> {
         if !info.has_screen() {
             return Err(AaError::Unsupported("the keyboard reports no screen"));
         }
-        let limit = screen::frame_limit(info.tft_max_frames);
+        // An untried firmware that reports no limit: a still picture only.
+        let limit = screen::frame_limit(&info);
         let frames = anim.frames().len();
         if frames > limit {
             return Err(AaError::Invalid(CodecError::Range {

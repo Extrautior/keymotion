@@ -2040,6 +2040,7 @@ export const tr: Messages = {
   "sc.cancelUpload": "Yüklemeyi durdur",
   "sc.cancelUpload.busy": "Durduruluyor",
   "sc.warn.unprovenAa": "Bu klavye yazılımı en çok {max} kare alır.",
+  "sc.warn.stillOnlyAa": "Bu klavye yazılımı yalnız durağan resim alır: bir animasyonun yalnız ilk karesi gösterilir.",
   "sc.live.clock.title": "Canlı ekran yükleme yapsın mı?",
   "sc.live.clock.body": "Canlı ekranın klavyenin ekranı için bir kartı var. Bu klavye yazılımında ilk yükleme klavyenin saat sayfasının yerini alabilir. 3.01 klavye yazılımında saat sayfası ancak tam sıfırlamayla (Fn+Boşluk) geri gelir; tam sıfırlama tuş atamanızı da fabrika düzenine döndürür.",
   "sc.live.clock.go": "Kartları yükle",

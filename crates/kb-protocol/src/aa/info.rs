@@ -6,10 +6,12 @@
 //! (`40 00 | 00 0C | 45 0C | 39 80 | 01 03 | FF FF 01 00 33 00`, zeros
 //! after) with four bytes filled in on the fly: the work mode (16), the
 //! battery (17), the charge state (18) and the screen frame limit (22,
-//! always 146). There is no "waiting for an update" field: a keyboard
-//! goes into its updater only on the updater's own command, and byte 32
-//! ([`DeviceInfo::firmware_status`]) is just flash. It is logged, never
-//! acted on.
+//! always 146). Firmware 769 has no "waiting for an update" field: it goes
+//! into its updater only on the updater's own command, and its byte 32
+//! ([`DeviceInfo::firmware_status`]) is just flash, never acted on. On any
+//! other firmware AJAZZ's WebHID driver stops when that byte is 1 and
+//! offers an update (8802 notes §3.10), and the sanity gate keeps
+//! Keymotion from writing to it.
 
 use super::CodecError;
 
@@ -61,7 +63,8 @@ pub struct DeviceInfo {
     pub charge_status: u8,
     pub current_profile: u8,
     pub axis_info: u16,
-    /// Most screen frames the firmware takes (0 = not reported).
+    /// Most screen frames the firmware takes (0 = not reported; what an
+    /// upload may hold: [`super::screen::frame_limit`]).
     pub tft_max_frames: u16,
     pub gif_max_frames: u16,
     pub led_max_frames: u16,
@@ -71,9 +74,11 @@ pub struct DeviceInfo {
     /// 1 = longer timeouts and FUNC_V2 entries (not this keyboard).
     pub frame_version: u8,
     pub lighting_version: u8,
-    /// The WebHID driver's "firmware status" (1 = waiting for an update).
-    /// Firmware 769 has no such field: this is a byte of its fixed flash
-    /// block (0). Shown in reports, never acted on.
+    /// The WebHID driver's "firmware status" (1 = waiting for an update:
+    /// that driver stops and offers one, 8802 notes §3.10). Firmware 769
+    /// has no such field: this is a byte of its fixed flash block (0),
+    /// shown in reports, never acted on. On any other firmware a value
+    /// other than 0 closes the sanity gate.
     pub firmware_status: u8,
     pub max_profile: u8,
     /// 0 = RGB565 little-endian.
