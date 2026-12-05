@@ -953,6 +953,9 @@ mod tests {
         assert!(family::known_record("ajazz-ak980-pro.aa"));
         assert_eq!(family::protocol_of_record("ajazz-ak980-pro.aa"), Some(Protocol::AjazzAa));
         assert!(!family::known_record("unknown-model.aa"));
+        // The AK980 V2 PRO speaks only "AA": no "04 xx" record.
+        assert_eq!(family::protocol_of_record("ajazz-ak980-v2-pro.aa"), Some(Protocol::AjazzAa));
+        assert!(!family::known_record("ajazz-ak980-v2-pro"));
         // The same rule kb_core detects keyboards with.
         let iface = kb_transport::hid::HidInterface {
             vid: 0x0C45,

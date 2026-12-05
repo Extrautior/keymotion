@@ -689,3 +689,52 @@ impl OutputPort for SimPort {
         })
     }
 }
+
+// ------------------------------------------------------------ the AK980 V2 PRO
+
+/// The model code the AK980 V2 PRO is expected to report in its device
+/// information (bytes 14–15). Not seen: AJAZZ's WebHID driver names a
+/// receiver's settings after the keyboard's maker and model code, and the
+/// settings it gives this board's receiver end in "-1-14" (769's, with
+/// 0x33 in its reply, end in "-1-51"; protocol notes,
+/// research/eksik-modeller-2026-12.md §2.4).
+pub const V2_PRO_PRODUCT: u16 = 14;
+
+impl Sim {
+    /// An AK980 V2 PRO (USB 0C45:8802, firmware 0x0129, issue #221) as far
+    /// as it is known: its model file, and a device information block with
+    /// its own ids and the expected model code. Everything else is the 769
+    /// board's: AJAZZ's driver sends both the same commands in the same
+    /// formats, and how firmware 0x0129 itself behaves nobody has seen.
+    /// The macro memory it reports is 769's (3072 bytes) with byte 1 at 0,
+    /// which tells AJAZZ's driver not to trust it (protocol notes,
+    /// research/protokol-aa-8802.md §3.7), and the driver here neither
+    /// (`macros::area`: 912 bytes).
+    pub fn ak980_v2_pro() -> Self {
+        let sim = Self::new(Self::v2_pro_model());
+        {
+            let mut s = sim.state();
+            let usb = Self::v2_pro_usb();
+            s.info[1] = 0;
+            s.info[2..4].copy_from_slice(&3072u16.to_le_bytes());
+            s.info[6..8].copy_from_slice(&usb.pid.to_le_bytes());
+            s.info[8..10].copy_from_slice(&usb.release.to_le_bytes());
+            s.info[14..16].copy_from_slice(&V2_PRO_PRODUCT.to_le_bytes());
+        }
+        sim
+    }
+
+    /// The AK980 V2 PRO's model file.
+    pub fn v2_pro_model() -> &'static Model {
+        kb_devices::catalogue()
+            .expect("catalogue")
+            .iter()
+            .find(|m| m.id == "ajazz-ak980-v2-pro")
+            .expect("the AK980 V2 PRO model")
+    }
+
+    /// The USB ids issue #221's keyboard reports.
+    pub fn v2_pro_usb() -> UsbIdentity {
+        UsbIdentity { pid: 0x8802, release: 0x0129 }
+    }
+}

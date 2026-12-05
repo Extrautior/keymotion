@@ -623,7 +623,8 @@ mod tests {
 
     #[test]
     fn a_receiver_does_not_hide_a_connected_bluetooth_keyboard() {
-        let receiver = collection(0xFEFE, 0xFF60, Bus::Usb);
+        let receiver =
+            HidInterface { product: Some("AJAZZ AK980 PRO 2.4G".into()), ..collection(0xFEFE, 0xFF60, Bus::Usb) };
         let bluetooth = collection(0xFEFE, 0x0001, Bus::Bluetooth);
         let peer = |connected| BlePeer {
             name: "AK980 PRO-1".into(),

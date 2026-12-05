@@ -13,7 +13,10 @@ use std::fmt;
 use std::sync::OnceLock;
 
 /// Embedded model files. Keep sorted by id.
-const MODEL_SOURCES: &[(&str, &str)] = &[("ajazz-ak980-pro", include_str!("../models/ajazz-ak980-pro.toml"))];
+const MODEL_SOURCES: &[(&str, &str)] = &[
+    ("ajazz-ak980-pro", include_str!("../models/ajazz-ak980-pro.toml")),
+    ("ajazz-ak980-v2-pro", include_str!("../models/ajazz-ak980-v2-pro.toml")),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -484,12 +487,18 @@ mod tests {
 
     #[test]
     fn dongle_and_bluetooth_split_by_bus() {
-        let base = InterfaceProbe { vid: 0x0C45, pid: 0xFEFE, usage_page: 0xFF60, product: None, bus: Bus::Usb };
+        let base = InterfaceProbe {
+            vid: 0x0C45,
+            pid: 0xFEFE,
+            usage_page: 0xFF60,
+            product: Some("AJAZZ AK980 PRO 2.4G"),
+            bus: Bus::Usb,
+        };
         let dongle = match_interface(models(), &base).unwrap();
         assert_eq!(dongle.mode.kind, ConnectionKind::Dongle);
         assert_eq!(dongle.role, InterfaceRole::Command);
 
-        let ble = InterfaceProbe { usage_page: 0x0001, bus: Bus::Bluetooth, ..base };
+        let ble = InterfaceProbe { usage_page: 0x0001, product: None, bus: Bus::Bluetooth, ..base };
         let ble = match_interface(models(), &ble).unwrap();
         assert_eq!(ble.mode.kind, ConnectionKind::Bluetooth);
         assert_eq!(ble.role, InterfaceRole::Standard);
@@ -701,5 +710,139 @@ mod tests {
         assert_eq!(aa("kp-plus"), Some(110));
         // Not the LED index shifted: Esc 1→0, Fn 96→85.
         assert_eq!(m.indicators.iter().map(|i| i.aa).collect::<Vec<_>>(), [Some(29), Some(85)]);
+    }
+
+    #[test]
+    fn model_files_are_sorted_and_named_once() {
+        let ids: Vec<&str> = MODEL_SOURCES.iter().map(|(id, _)| *id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(ids, sorted, "sorted by id, each once");
+        // Each file declares its own name as id (`ModelError::IdMismatch`).
+        assert_eq!(models().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ids);
+        // The AK980 PRO stays first: the app's preview keys without a keyboard.
+        assert_eq!(models()[0].id, "ajazz-ak980-pro");
+    }
+
+    fn v2_pro() -> &'static Model {
+        models().iter().find(|m| m.id == "ajazz-ak980-v2-pro").unwrap()
+    }
+
+    #[test]
+    fn the_v2_pro_is_an_unverified_aa_board_on_two_ids() {
+        let m = v2_pro();
+        assert_eq!(
+            (m.name.as_str(), m.vendor.as_str(), m.protocol),
+            ("AJAZZ AK980 V2 PRO", "AJAZZ", Protocol::AjazzAa)
+        );
+        let usb: Vec<&ModeSpec> = m.modes_of(ConnectionKind::Usb).collect();
+        assert_eq!(usb.iter().map(|mode| mode.pid).collect::<Vec<_>>(), [0x8802, 0x8803]);
+        assert_eq!(m.modes.len(), 2, "no receiver or Bluetooth mode: neither was seen");
+        use Capability::*;
+        for mode in usb {
+            assert_eq!(m.protocol_of(mode), Protocol::AjazzAa);
+            assert_eq!((mode.command_usage_page, mode.display_usage_page), (Some(0xFF68), Some(0xFF67)));
+            assert_eq!(mode.product_contains.as_deref(), Some("AK980 V2 PRO"));
+            assert!(!mode.verified && mode.verified_firmware.is_empty(), "nothing tried on a keyboard yet");
+            assert!(!mode.firmware_verified(0x0129), "#221's firmware asks before the first write");
+            assert_eq!(mode.capabilities, [Lighting, PerKeyRgb, Keymap, Macros, Screen, Clock, Battery]);
+        }
+        let screen = m.screen.as_ref().unwrap();
+        assert_eq!((screen.width, screen.height, screen.verified), (240, 135, false));
+        // No knob or side strip was seen: none is drawn.
+        assert!(!m.has_knob && !m.has_side_light);
+        assert!(m.geometry.as_ref().unwrap().knob.is_none());
+        assert!(m.indicators.iter().all(|i| !i.verified));
+    }
+
+    #[test]
+    fn the_v2_pro_has_the_ak980_pros_keys() {
+        // AJAZZ's driver lists the same 97 keys for both boards, with the
+        // same "AA" indices and usages; the app's key numbers stay the same.
+        let ak980 = models().iter().find(|m| m.id == "ajazz-ak980-pro").unwrap();
+        let keys = |m: &Model| -> Vec<(String, u8, Option<u8>, u8)> {
+            m.geometry.as_ref().unwrap().keys.iter().map(|k| (k.id.clone(), k.led, k.aa, k.hid)).collect()
+        };
+        assert_eq!(keys(v2_pro()), keys(ak980));
+        assert_eq!(v2_pro().key_count, 97);
+        let lights = |m: &Model| -> Vec<(u8, Option<u8>, String)> {
+            m.indicators.iter().map(|i| (i.led, i.aa, i.name.clone())).collect()
+        };
+        assert_eq!(lights(v2_pro()), lights(ak980));
+    }
+
+    #[test]
+    fn the_v2_pro_matches_by_its_name_on_its_ids() {
+        let probe = |pid, usage_page, product| InterfaceProbe { vid: 0x0C45, pid, usage_page, product, bus: Bus::Usb };
+        // The name #221's keyboard reports, on both ids, in any case.
+        for pid in [0x8802, 0x8803] {
+            for name in ["AJAZZ AK980 V2 PRO", "ajazz ak980 v2 pro"] {
+                for (page, role) in [
+                    (0xFF68, InterfaceRole::Command),
+                    (0xFF67, InterfaceRole::Display),
+                    (0x0001, InterfaceRole::Standard),
+                ] {
+                    let all = match_interfaces(models(), &probe(pid, page, Some(name)));
+                    assert_eq!(all.len(), 1, "{pid:04X} {page:04X} {name}: one mode only");
+                    let m = all[0];
+                    assert_eq!(
+                        (m.model.id.as_str(), m.protocol, m.role),
+                        ("ajazz-ak980-v2-pro", Protocol::AjazzAa, role)
+                    );
+                    assert_eq!(m.mode.pid, pid);
+                }
+            }
+        }
+        // AJAZZ's driver knows six keyboards on 0x8802 and two on 0x8803:
+        // the others' names, and none, match nothing. They are offered
+        // "Request support".
+        let others = [
+            (0x8802, Some("AK980 PRO")),
+            (0x8802, Some("AJAZZ KEYBOARD")),
+            (0x8802, Some("CSOL Keyboard")),
+            (0x8802, Some("MJ84+")),
+            (0x8802, Some("AJAZZ AK980 PRO")),
+            (0x8802, Some("AK980 V2")),
+            (0x8803, Some("AJAZZ KEYBOARD")),
+            (0x8802, None),
+            (0x8803, Some("")),
+        ];
+        for (pid, product) in others {
+            for page in [0xFF68, 0xFF67, 0x0001] {
+                assert!(match_interfaces(models(), &probe(pid, page, product)).is_empty(), "{pid:04X} {product:?}");
+            }
+        }
+        // The V2 PRO's name on the AK980 PRO's ids is neither board.
+        for (pid, page) in [(0x8039, 0xFF68), (0x8009, 0xFF13), (0x8009, 0xFF68)] {
+            assert!(match_interfaces(models(), &probe(pid, page, Some("AJAZZ AK980 V2 PRO"))).is_empty(), "{pid:04X}");
+        }
+    }
+
+    #[test]
+    fn the_receiver_is_the_ak980_pros_by_its_name() {
+        let probe = |product| InterfaceProbe { vid: 0x0C45, pid: 0xFEFE, usage_page: 0xFF60, product, bus: Bus::Usb };
+        for name in ["AJAZZ AK980 PRO 2.4G", "ajazz ak980 pro 2.4g"] {
+            let m = match_interface(models(), &probe(Some(name))).unwrap();
+            assert_eq!((m.model.id.as_str(), m.mode.kind), ("ajazz-ak980-pro", ConnectionKind::Dongle), "{name}");
+            assert_eq!(match_interfaces(models(), &probe(Some(name))).len(), 1);
+        }
+        // Other makers' receivers on the same IDs, AJAZZ's own for other
+        // boards, and one that names nothing: not the AK980 PRO.
+        for other in [
+            Some("2.4G Dongle"),
+            Some("AULA NOVA98 Dongle"),
+            Some("Womier L98 2.4G"),
+            Some("ABKO 2.4G"),
+            Some("8K Wireless Receiver"),
+            Some("HS USB Dongle"),
+            Some(""),
+            None,
+        ] {
+            assert!(match_interfaces(models(), &probe(other)).is_empty(), "{other:?}");
+        }
+        // Over Bluetooth the advertised name is what counts, as before.
+        let ble = InterfaceProbe { usage_page: 0x0001, bus: Bus::Bluetooth, ..probe(None) };
+        assert_eq!(match_interface(models(), &ble).unwrap().mode.kind, ConnectionKind::Bluetooth);
     }
 }

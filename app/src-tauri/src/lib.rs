@@ -1513,13 +1513,21 @@ fn now_ms() -> f64 {
 
 /// The record id of the keyboard of `model_id` the app shows (the cable
 /// first, as `useActiveKeyboard`): its records are kept per command family.
-/// The model id (the "04 xx" family's) while none is connected.
+/// While none is connected, the model's own family's: the model id for an
+/// "04 xx" model (the AK980 PRO, as before families), `<model>.aa` for a
+/// model that speaks only "AA" (the AK980 V2 PRO).
 fn record_of(keyboards: &[KeyboardInfo], model_id: &str) -> String {
+    let own = || {
+        kb_devices::catalogue()
+            .ok()
+            .and_then(|models| models.iter().find(|m| m.id == model_id))
+            .map_or_else(|| model_id.to_string(), |m| driver::family::record_id(model_id, m.protocol))
+    };
     keyboards
         .iter()
         .filter(|k| k.model_id == model_id)
         .min_by_key(|k| k.focus_rank())
-        .map_or_else(|| model_id.to_string(), |k| k.record_id.clone())
+        .map_or_else(own, |k| k.record_id.clone())
 }
 
 /// What the keyboard of `model_id` has, as this computer recorded it: the
@@ -2309,8 +2317,12 @@ mod tests {
         assert_eq!(keyboards.len(), 2);
         // A "04 xx" keyboard's records are its model's, as before families.
         assert_eq!(record_of(&keyboards, "ajazz-ak980-pro"), "ajazz-ak980-pro");
-        // Nothing connected: the model id.
+        // Nothing connected: the model's own family's, the model id for
+        // the AK980 PRO; the V2 PRO speaks only "AA".
         assert_eq!(record_of(&[], "ajazz-ak980-pro"), "ajazz-ak980-pro");
+        assert_eq!(record_of(&keyboards, "ajazz-ak980-v2-pro"), "ajazz-ak980-v2-pro.aa");
+        assert_eq!(record_of(&[], "ajazz-ak980-v2-pro"), "ajazz-ak980-v2-pro.aa");
+        assert_eq!(record_of(&[], "no-such-model"), "no-such-model");
         // The cable comes first.
         let mut aa = keyboards.clone();
         let usb = aa.iter_mut().find(|k| k.connection == crate::dto::Connection::Usb).unwrap();
