@@ -1,8 +1,10 @@
 // node --test tools/aa-guide.test.mjs
-// The test guide for the AK980 PRO on firmware 3.01 (app/src/lib/
-// aaGuideRules.ts; Node runs the TypeScript file as it is): when the
-// invitation shows, the progress kept on this computer, the checks
-// Keymotion makes itself, and the English text the user shares.
+// The test guide for an "AA" keyboard on a firmware no one has tried yet
+// (the AK980 PRO on 3.01, the AK980 V2 PRO on 1.29; app/src/lib/
+// aaGuideRules.ts; Node runs the TypeScript file as it is): which keyboards
+// it is for, when the invitation shows, the progress kept on this computer
+// (each keyboard's apart), the checks Keymotion makes itself, and the
+// English text the user shares.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -20,22 +22,28 @@ import {
   SUMMARY,
   answered,
   answeredLater,
+  bookFor,
   checkHolds,
   checkShown,
+  currentProgress,
+  emptyBook,
   emptyProgress,
   failedSteps,
   formAnswer,
   guideIssue,
+  guideOffered,
   guideState,
   inviteShown,
   newlyChecked,
   nextAt,
   openAt,
+  parseBook,
   parseProgress,
   progressFor,
   reportParts,
   sharedKeyboard,
   sharedText,
+  withCurrent,
   withNote,
   withResult,
 } from "../app/src/lib/aaGuideRules.ts";
@@ -317,4 +325,112 @@ test("the shared text says when the keyboard was the simulator", () => {
   assert.ok(text.startsWith("Keymotion test guide: AJAZZ AK980 PRO, firmware 3.01\n(simulated keyboard)\n\n"), text);
   const real = sharedText({ model: "AJAZZ AK980 PRO", firmware: "3.01", progress: all("worked"), checks: {}, report: REPORT });
   assert.ok(!real.includes("simulated"));
+});
+
+// ------------------------------------------------------ the AK980 V2 PRO
+
+const V2 = { modelId: "ajazz-ak980-v2-pro", model: "AJAZZ AK980 V2 PRO", firmware: "1.29" };
+const info = (protocol, connection, verified = false) => ({
+  protocol,
+  connection,
+  modes: [{ connection: "usb", features: [], verified }],
+});
+
+test("the guide is for any AA keyboard on the cable on a firmware not tried yet, not one model", () => {
+  assert.equal(guideOffered(info("ajazz-aa", "usb")), true, "the AK980 PRO on 3.01, the AK980 V2 PRO on 1.29");
+  assert.equal(guideOffered(info("sonix-ff13", "usb", true)), false, "the AK980 PRO on 1.06");
+  assert.equal(guideOffered(info("ajazz-aa", "dongle")), false, "not on the cable");
+  assert.equal(guideOffered(info("ajazz-aa", "usb", true)), false, "a mode once tried on a keyboard");
+  assert.equal(guideOffered(null), false);
+  assert.equal(guideOffered(undefined), false);
+});
+
+/** A diagnostics report for the AK980 V2 PRO, its "AA" section as the
+ *  simulator's 8802 profile gives it. */
+const REPORT_V2 = REPORT.replace(
+  '  AJAZZ AK980 PRO (ajazz-ak980-pro), usb, firmware 3.01, product "AK980 PRO"',
+  '  AJAZZ AK980 V2 PRO (ajazz-ak980-v2-pro), usb, firmware 1.29, product "AJAZZ AK980 V2 PRO"',
+).replace(
+  "  ajazz-ak980-pro.aa on USB 8039, firmware 3.01\n",
+  "  ajazz-ak980-v2-pro.aa on USB 8802, firmware 1.29\n  parsed: vid 0C45 pid 8802 version 0129 product 000E work mode 0 battery 100\n",
+);
+
+test("the AK980 V2 PRO's results name it, its firmware and its product code", () => {
+  assert.deepEqual(guideIssue(V2.model, V2.firmware), {
+    title: "[Keyboard] AJAZZ AK980 V2 PRO firmware 1.29 — test guide",
+    model: "AJAZZ AK980 V2 PRO firmware 1.29",
+  });
+  const progress = { ...all("worked"), keyboard: V2 };
+  const text = sharedText({ model: "AJAZZ AK980 PRO", firmware: "3.01", progress, checks: {}, report: REPORT_V2 });
+  assert.ok(text.startsWith("Keymotion test guide: AJAZZ AK980 V2 PRO, firmware 1.29\n\n1. "), text);
+  assert.ok(text.includes('"AA" keyboard:\n  ajazz-ak980-v2-pro.aa on USB 8802, firmware 1.29\n'), text);
+  // The device information's product code (14 expected) goes as reported.
+  assert.ok(text.includes("  parsed: vid 0C45 pid 8802 version 0129 product 000E "), text);
+});
+
+test("each keyboard keeps its own progress: an AK980 PRO and an AK980 V2 PRO never mix", () => {
+  // The AK980 PRO first: half way, "Not now" once.
+  let book = bookFor(emptyBook(), K301);
+  assert.equal(book.current, K301.modelId);
+  book = withCurrent(book, { ...withResult(currentProgress(book), "prepare", "worked"), later: 1, at: 1 });
+  assert.equal(bookFor(book, K301), book, "the same keyboard again: nothing changes");
+  // The V2 PRO: its own, fresh progress.
+  book = bookFor(book, V2);
+  assert.equal(book.current, V2.modelId);
+  assert.deepEqual(currentProgress(book), { ...emptyProgress(), keyboard: V2 });
+  assert.equal(inviteShown(currentProgress(book), ready), true, "its own invitation");
+  book = withCurrent(book, withResult(withResult(currentProgress(book), "prepare", "failed"), "connection", "worked"));
+  // Back to the AK980 PRO: where it was left.
+  book = bookFor(book, K301);
+  let p = currentProgress(book);
+  assert.deepEqual(p.results, { prepare: "worked" });
+  assert.equal(p.later, 1);
+  assert.equal(p.at, 1);
+  // And the V2 PRO's answers are still its own.
+  p = currentProgress(bookFor(book, V2));
+  assert.deepEqual(p.results, { prepare: "failed", connection: "worked" });
+  // Another firmware on one starts that one afresh, never the other.
+  book = bookFor(book, { ...V2, firmware: "1.30" });
+  assert.equal(answered(currentProgress(book)), 0);
+  assert.equal(answered(currentProgress(bookFor(book, K301))), 1);
+});
+
+test("each keyboard: Don't show again carries to a keyboard met later; a progress from before any keyboard is the first one's", () => {
+  let book = bookFor(emptyBook(), K301);
+  book = withCurrent(book, { ...currentProgress(book), never: true });
+  book = bookFor(book, V2);
+  assert.equal(currentProgress(book).never, true);
+  assert.equal(inviteShown(currentProgress(book), ready), false);
+  // A progress noted before the guide met a keyboard goes to the first one.
+  const loose = withCurrent(emptyBook(), { ...emptyProgress(), later: 1 });
+  assert.equal(currentProgress(loose).later, 1);
+  const met = bookFor(loose, V2);
+  assert.equal(currentProgress(met).later, 1);
+  assert.deepEqual(currentProgress(met).keyboard, V2);
+  assert.deepEqual(Object.keys(met.byModel), [V2.modelId]);
+});
+
+test("each keyboard, read back from storage: Keymotion 1.3's progress becomes its keyboard's", () => {
+  // 1.3 kept one keyboard's progress.
+  const old = { ...withResult(emptyProgress(), "macros", "failed"), keyboard: K301, at: 6 };
+  const book = parseBook(JSON.parse(JSON.stringify(old)));
+  assert.equal(book.current, K301.modelId);
+  assert.deepEqual(currentProgress(book), old);
+  assert.equal(currentProgress(parseBook({ later: 1 })).later, 1, "one from before any keyboard");
+  for (const raw of [null, undefined, 3, "x", [], { keyboard: { modelId: "Not An Id!", model: "x", firmware: "1" } }]) {
+    assert.deepEqual(parseBook(raw), emptyBook());
+  }
+  // What JSON gives back is what was kept.
+  let both = bookFor(book, V2);
+  both = withCurrent(both, withNote(currentProgress(both), "screen", "the clock page stayed"));
+  assert.deepEqual(parseBook(JSON.parse(JSON.stringify(both))), both);
+  // A progress not under its own keyboard's model, or a current model
+  // without one, is left out.
+  const odd = parseBook({
+    current: "constructor",
+    byModel: { "ajazz-ak980-pro": { ...old, keyboard: V2 }, [V2.modelId]: { keyboard: V2 }, "": { keyboard: K301 } },
+  });
+  assert.deepEqual(Object.keys(odd.byModel), [V2.modelId]);
+  assert.equal(odd.current, null);
+  assert.deepEqual(currentProgress(odd), emptyProgress());
 });

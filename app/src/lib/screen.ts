@@ -9,7 +9,7 @@ import type { ScreenProgress } from "../bindings/ScreenProgress";
 import type { ScreenState } from "../bindings/ScreenState";
 import type { ScreenFrameLimits } from "../bindings/ScreenFrameLimits";
 import { keymotionAnimation } from "./bootAnimation";
-import { flashWrite, inTauri, invoke, listen } from "./ipc";
+import { flashWrite, inTauri, invoke, listen, mockAa } from "./ipc";
 import { FRAME_PIXELS, HEADER_LEN, MAX_FRAMES, PAGE_MS, PROVEN_FRAMES, pagesFor, toBlob, type Prepared } from "./screenImport";
 import { useActiveKeyboard } from "./store";
 
@@ -37,8 +37,8 @@ const mock = {
   today: 0,
   total: 0,
   incomplete: null as ScreenIncomplete | null,
-  /** `?mock=aa769&aa=clock`: the stand-in "AA" keyboard's clock page is at
-   *  risk until the user says yes. */
+  /** `?mock=aa769&aa=clock` (or `aa8802`): the stand-in "AA" keyboard's
+   *  clock page is at risk until the user says yes. */
   clockAck: false,
   /** The upload being cancelled (`screen_upload_cancel`). */
   cancel: null as string | null,
@@ -47,12 +47,12 @@ const mock = {
 };
 
 /** Browser preview: the stand-in keyboard is an "AA" one whose clock page
- *  an upload may replace (`?mock=aa769&aa=clock`). */
+ *  an upload may replace (`?mock=aa769&aa=clock`, `?mock=aa8802&aa=clock`). */
 export function mockClockAtRisk(): boolean {
   if (!import.meta.env.DEV || typeof location === "undefined") return false;
   const q = new URLSearchParams(location.search);
   const aa = (q.get("aa") ?? "").split(",");
-  return q.get("mock") === "aa769" && aa.includes("clock") && !mock.clockAck && mock.shown === null;
+  return mockAa() !== null && aa.includes("clock") && !mock.clockAck && mock.shown === null;
 }
 
 /** Browser preview: the user said yes to losing the clock page. */
@@ -222,7 +222,7 @@ async function uploadOnce(recordId: string, id: string, onProgress: (p: ScreenPr
     const item = mock.items.find((i) => i.id === id);
     const total = item?.pages ?? 16;
     // Slower for an "AA" stand-in, so its Cancel can be tried.
-    const step = /[?&]mock=aa769/.test(location.search) ? 120 : 40;
+    const step = mockAa() ? 120 : 40;
     for (let done = 1; done <= total; done += Math.max(1, Math.floor(total / 40))) {
       await new Promise((r) => setTimeout(r, step));
       if (mock.cancel === id) {

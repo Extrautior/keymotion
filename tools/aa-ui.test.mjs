@@ -1,11 +1,11 @@
 // node --test tools/aa-ui.test.mjs
 // What the app makes of the "AA" driver's English texts (the AK980 PRO on
-// firmware 3.01): the sections a restore wrote, why it left a key as it
-// was, the numbers in the upload's cancel and wait messages, and which
-// message each of its errors gets (app/src/lib/aaText.ts and
-// errorRules.ts; Node runs the TypeScript files as they are). The
-// texts are the backend's (kb_core::aa, app/src-tauri/src/aa.rs); a change
-// there shows up here.
+// firmware 3.01, the AK980 V2 PRO): the sections a restore wrote, why it
+// left a key as it was, the numbers in the upload's cancel and wait
+// messages, and which message each of its errors gets (app/src/lib/aaText.ts
+// and errorRules.ts; Node runs the TypeScript files as they are). The texts
+// are the backend's (kb_core::aa, app/src-tauri/src/aa.rs); a change there
+// shows up here.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -68,6 +68,11 @@ test("the beta's issue form names the model and firmware as the docs do", () => 
     model: "AJAZZ AK980 PRO firmware 3.01",
   });
   assert.deepEqual(betaIssue("AJAZZ AK980 PRO", null), { title: "[Keyboard] AJAZZ AK980 PRO", model: "AJAZZ AK980 PRO" });
+  // Any keyboard of the family: the one the model file names.
+  assert.deepEqual(betaIssue("AJAZZ AK980 V2 PRO", "1.29"), {
+    title: "[Keyboard] AJAZZ AK980 V2 PRO firmware 1.29",
+    model: "AJAZZ AK980 V2 PRO firmware 1.29",
+  });
 });
 
 test("the AA driver's failures say what to do, not 'something went wrong'", () => {
