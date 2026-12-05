@@ -52,6 +52,7 @@ import type { AaReadBack } from "../bindings/AaReadBack";
 import type { AaStatus } from "../bindings/AaStatus";
 // Generated from Rust by `cargo test` (dto.rs export_mock_geometry).
 import ak980Geometry from "../bindings/geometry-ajazz-ak980-pro.json";
+import v2ProGeometry from "../bindings/geometry-ajazz-ak980-v2-pro.json";
 import mockKeymapCatalog from "../bindings/keymap-catalog.json";
 import mockCatalog from "../bindings/lighting-catalog.json";
 import { looksLikeReceiver } from "./newFirmware";
@@ -1307,6 +1308,9 @@ export interface MockAa {
   productCode: number;
   /** The model file has a 2.4 GHz and a Bluetooth mode too. */
   wireless: boolean;
+  /** The AK980 PRO's measured body: a knob, a side light, a screen tried
+   *  on a keyboard. The V2 PRO's model file claims none of them. */
+  ak980Body: boolean;
 }
 
 /** `?mock=aa769`: an AK980 PRO on AJAZZ's firmware 3.01 ("769");
@@ -1322,6 +1326,7 @@ export const MOCK_AA = {
     firmware: "3.01",
     productCode: 0x33,
     wireless: true,
+    ak980Body: true,
   },
   aa8802: {
     modelId: "ajazz-ak980-v2-pro",
@@ -1332,6 +1337,7 @@ export const MOCK_AA = {
     firmware: "1.29",
     productCode: 14,
     wireless: false,
+    ak980Body: false,
   },
 } satisfies Record<string, MockAa>;
 
@@ -1475,9 +1481,9 @@ function mockAaKeyboard(aa: MockAa): KeyboardInfo {
     vendor: "AJAZZ",
     layout: "98",
     keyCount: 97,
-    hasKnob: true,
-    hasSideLight: true,
-    screen: { width: 240, height: 135, verified: true },
+    hasKnob: aa.ak980Body,
+    hasSideLight: aa.ak980Body,
+    screen: { width: 240, height: 135, verified: aa.ak980Body },
     connection: "usb",
     product: aa.product,
     firmware: aa.firmware,
@@ -1489,6 +1495,6 @@ function mockAaKeyboard(aa: MockAa): KeyboardInfo {
     bleAddress: null,
     bleConnected: false,
     battery: { percent: 100, readAtMs: Date.now() - 20_000 },
-    geometry: ak980Geometry as GeometryInfo,
+    geometry: (aa.ak980Body ? ak980Geometry : v2ProGeometry) as GeometryInfo,
   };
 }

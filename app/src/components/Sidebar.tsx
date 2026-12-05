@@ -191,7 +191,10 @@ export function Sidebar() {
   // "Waiting for a keyboard". A 2.4 GHz receiver: connect the keyboard's
   // cable instead.
   const newFirmware = !kb && unsupported.newFirmware.length > 0;
-  const other = kb || newFirmware ? null : (unsupported.others[0] ?? null);
+  // A keyboard Keymotion can't drive says more than a receiver beside it.
+  const other = kb || newFirmware
+    ? null
+    : (unsupported.others.find((o) => !looksLikeReceiver(o)) ?? unsupported.others[0] ?? null);
   const deviceTitle = kb
     ? modelTitle(t, kb.modelId, kb.modelName)
     : newFirmware

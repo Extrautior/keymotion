@@ -97,6 +97,9 @@ test("a 2.4 GHz receiver: SONiX's receiver ids, or what its name says", () => {
     { id: "0C45:FEFF:usb", name: null },
     { id: "258A:FEFE:usb", name: "Gaming Keyboard" },
     { id: "0C45:8802:usb", name: "AJAZZ AK980 V2 PRO" },
+    // Never a device on Bluetooth: receivers sit on USB.
+    { id: "0C45:FEFC:bluetooth", name: "HS USB Dongle" },
+    { id: "0C45:FEFE:bluetooth", name: null },
   ]) {
     assert.equal(looksLikeReceiver(k), false, k.id);
   }
