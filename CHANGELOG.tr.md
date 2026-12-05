@@ -65,6 +65,63 @@ ilgilendiren bir değişiklik bunu belirtir.
   bile hiçbir zaman göndermez. AJAZZ'ın kendi aracı başka bir yonga için bir
   dizi daha listeliyor; Keymotion artık onu da her klavyede reddediyor.
 
+## [1.4.0-beta.1] - 2026-12-05
+
+AJAZZ AK980 V2 PRO, deneme aşamasında ve deneme rehberiyle; AJAZZ'ın yeni klavye yazılımlarında daha güvenli yazma. Klavyenin bilgileri için [@MrFancyBugg](https://github.com/MrFancyBugg)'a teşekkürler.
+
+### Eklenenler
+
+- **AJAZZ AK980 V2 PRO, deneme aşamasında:** USB'de kendini "AJAZZ AK980 V2
+  PRO" diye bildiren klavye, AK980 PRO'dan başka bir klavyedir ve 3.01
+  klavye yazılımıyla aynı komut takımını kullanır. Keymotion artık USB
+  kablosunda onunla çalışıyor: ışık efektleri ve tuş başına renk, canlı
+  ışıklar, iki katmanda tuş atama, makrolar, ekrana resim, saat ve pil düzeyi.
+  Keymotion'ı bu klavyede henüz kimse denemedi; bu yüzden **Bağlantı** ve
+  Genel bakış onu **Deneme aşamasında** diye işaretler ve Keymotion 3.01
+  yazılımındaki özeni gösterir: yazabilmeden önce yedek, oturumun ilk
+  yazmasından önce **Klavye yazılımı denenmedi** sorusu ve her kaydın geri
+  okunması. Klavye ekranının kaç kare aldığını söylemiyorsa Keymotion
+  yalnız durağan resim yükler; bir yazılım güncellemesi beklediğini
+  söylüyorsa Keymotion onu yalnızca okur. 2.4 GHz alıcısı ve Bluetooth üzerinden Keymotion hiçbir şey
+  göndermez. Klavyenin bilgilerini gönderen
+  [@MrFancyBugg](https://github.com/MrFancyBugg)'a teşekkürler.
+- **AK980 V2 PRO'da deneme rehberi:** isteğe bağlı deneme rehberi bu klavyede
+  de sunulur. Davet ve rehberin üstü klavyenin adını ve yazılım sürümünü
+  söyler; her klavye kendi cevaplarını saklar, böylece bir AK980 PRO ile bir
+  AK980 V2 PRO'nun cevapları hiç karışmaz. Hoş geldiniz sayfası ikisini de
+  **Desteklenen klavyeler** altında listeler.
+- **Yalnız 2.4 GHz alıcı takılıysa:** taktığınız şey Keymotion'ın tanımadığı
+  bir 2.4 GHz alıcıya benziyorsa **Bu klavye henüz desteklenmiyor** kartı
+  klavyeyi USB kablosuyla bağlamanızı, bağlantı anahtarı varsa onu USB
+  konumuna almanızı söyler; **Destek iste** de bunun bir alıcıya benzediğini
+  not eder.
+
+### Değişenler
+
+- **Başka markaların alıcıları:** bir 2.4 GHz alıcı, ancak AK980 PRO'nun
+  adını bildiriyorsa AK980 PRO'nun alıcısı sayılır. Başka markalar kendi
+  alıcıları için aynı USB kimliğini kullanıyor; bu alıcılar artık AK980
+  PRO'nun alıcısı gibi görünmez, onlara **Destek iste** sunulur. Keymotion
+  onlara hiçbir zaman bir şey göndermedi.
+
+### Düzeltilenler
+
+- **AJAZZ'ın gelişmiş tuşları (3.01 yazılımı):** AJAZZ'ın web aracında
+  gelişmiş tuş olarak kurulmuş tuşlar (örneğin Mod-Tap, Toggle ya da SOCD)
+  artık Keymotion'ın klavyeye bir şey kaydetmesini engellemez. Keymotion bu
+  tuşları olduğu gibi bırakır.
+- **Tuş başına renk (3.01 yazılımı):** tuş başına renkleri kaydetmek ya da
+  geri yüklemek, klavyenin renk tablosunda hiçbir tuşa ait olmayan yerleri
+  AJAZZ'ın kendi aracı gibi klavyede olduğu gibi bırakır. Önceden Keymotion
+  onları siliyordu.
+
+### Güvenlik
+
+- **Yazılım güncelleme kipi:** Keymotion, klavyenin yongasını yazılım
+  güncelleme kipine geçiren bayt dizilerini renklerin ya da makroların içinde
+  bile hiçbir zaman göndermez. AJAZZ'ın kendi aracı başka bir yonga için bir
+  dizi daha listeliyor; Keymotion artık onu da her klavyede reddediyor.
+
 ## [1.3.1] - 2026-12-04
 
 İki düzeltme ve güncel altyapı.
@@ -580,6 +637,7 @@ Store 0 ile başlayan sürüm numarası kabul etmediği için bu sürüm 1.0.0.
   sayfalar. Ayarlar › Hakkında'dan açılır.
 
 [Yayımlanmamış]: https://github.com/cebersaban44-rgb/keymotion/compare/v1.3.1...develop
+[1.4.0-beta.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.4.0-beta.1
 [1.3.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.1
 [1.3.0]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.3.0
 [1.2.1]: https://github.com/cebersaban44-rgb/keymotion/releases/tag/v1.2.1
