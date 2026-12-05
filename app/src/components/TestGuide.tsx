@@ -1,6 +1,7 @@
-// The test guide for a keyboard of AJAZZ's "AA" family on the cable (the
-// AK980 PRO on firmware 3.01; lib/aaGuide.ts, lib/aaGuideRules.ts), in its
-// three places:
+// The test guide for a keyboard of AJAZZ's "AA" family on the cable, on a
+// firmware no one has tried with Keymotion yet (the AK980 PRO on 3.01, the
+// AK980 V2 PRO on 1.29; lib/aaGuide.ts, lib/aaGuideRules.ts), in its three
+// places:
 //
 // - GuideInvite: once on the Overview, a strip that keeps the page usable
 //   (never a dialog): "Start the test", "Not now", "Don't show again".
@@ -15,7 +16,9 @@
 //   for its question. On a keyboard Keymotion can't write to now, the panel
 //   says the saving steps can't work and offers a report.
 //
-// Nothing here writes to the keyboard: the user saves on the pages.
+// The words name the keyboard and the firmware the progress is about (each
+// model keeps its own), never a fixed model. Nothing here writes to the
+// keyboard: the user saves on the pages.
 
 import { ArrowRight, ArrowUpRight, Check, Copy, FlaskConical, Loader2, MessageSquareWarning, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -50,6 +53,7 @@ import {
   failedSteps,
   formAnswer,
   guideIssue,
+  guideOffered,
   guideState,
   nextAt,
   sharedKeyboard,
@@ -60,7 +64,7 @@ import {
   type GuideStep,
 } from "../lib/aaGuideRules";
 import { copyText } from "../lib/diagnostics";
-import { useT, type MessageKey, type Translate } from "../lib/i18n";
+import { modelTitle, useT, type MessageKey, type Translate } from "../lib/i18n";
 import { getDiagnostics, openIssue } from "../lib/ipc";
 import { useReport } from "../lib/report";
 import { useActiveKeyboard, useApp } from "../lib/store";
@@ -131,7 +135,8 @@ function goLabel(t: Translate, go: GuideGo): string {
 // ------------------------------------------------------------ invitation
 
 /** Once on the Overview, for an "AA" keyboard on the cable that Keymotion
- *  can write to (lib/aaGuideRules.ts `inviteShown`). */
+ *  can write to (lib/aaGuideRules.ts `inviteShown`), by its name and
+ *  firmware. */
 export function GuideInvite({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const shown = useGuideInvite();
@@ -154,7 +159,9 @@ export function GuideInvite({ kb }: { kb: KeyboardInfo }) {
         <h2 id="guide-invite-title" className="text-[14px] font-semibold">
           {t("guide.invite.title")}
         </h2>
-        <p className="max-w-[80ch] text-[13px] text-ink-2">{t("guide.invite.body", { firmware: kb.firmware ?? "3.01" })}</p>
+        <p className="max-w-[80ch] text-[13px] text-ink-2" data-guide-invite-body>
+          {t("guide.invite.body", { model: modelTitle(t, kb.modelId, kb.modelName), firmware: kb.firmware ?? "?" })}
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" className="btn-primary" onClick={openGuide} data-guide-start>
             {t("guide.invite.start")}
@@ -181,12 +188,12 @@ export function GuideInvite({ kb }: { kb: KeyboardInfo }) {
 
 // ------------------------------------------------------- Connection page
 
-/** On the Connection page of an "AA" keyboard on the cable: the guide's
+/** On the Connection page of a keyboard the guide is for: the guide's
  *  state and the button that opens it, whatever the invitation got. */
 export function GuideEntry({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const progress = useGuide((s) => s.progress);
-  if (kb.protocol !== "ajazz-aa" || kb.connection !== "usb") return null;
+  if (!guideOffered(kb)) return null;
   const state = guideState(progress);
   const done = answered(progress);
   return (
@@ -247,9 +254,23 @@ function Panel() {
         <FlaskConical size={16} className="text-signal" aria-hidden />
         <span className="text-[13px] font-semibold text-ink-2">{t("guide.title")}</span>
       </header>
+      <GuideKeyboardLine />
       <ReadOnlyNote />
       {step ? <StepView key={at} step={step} at={at} /> : <Summary />}
     </motion.aside>
+  );
+}
+
+/** The keyboard the answers are about, by its name and firmware: each
+ *  model keeps its own progress. */
+function GuideKeyboardLine() {
+  const t = useT();
+  const kb = useGuide((s) => s.progress.keyboard);
+  if (!kb) return null;
+  return (
+    <p className="-mt-1 truncate pr-5 pb-2 pl-11 text-[12px] text-ink-3" data-guide-keyboard={kb.modelId}>
+      {modelTitle(t, kb.modelId, kb.model)} · {t("conn.firmware")} <span className="num">{kb.firmware}</span>
+    </p>
   );
 }
 
@@ -429,8 +450,9 @@ function Summary() {
 
   const facts = checkFacts(kb);
   const checks = Object.fromEntries(GUIDE_STEPS.map((s) => [s, checkShown(progress, s, facts)]));
-  // The keyboard the answers were collected on.
-  const { model, firmware } = sharedKeyboard(progress, kb?.modelName ?? "AJAZZ AK980 PRO", kb?.firmware ?? null);
+  // The keyboard the answers were collected on (the one on the cable while
+  // the progress names none).
+  const { model, firmware } = sharedKeyboard(progress, kb?.modelName ?? "unknown keyboard", kb?.firmware ?? null);
   const text = report === null ? null : sharedText({ model, firmware, progress, checks, report });
   const bad = failedSteps(progress);
 

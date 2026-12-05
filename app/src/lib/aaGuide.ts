@@ -6,8 +6,9 @@
 // - The progress (answers, notes, the checks seen, the invitation's
 //   answers) is in the webview's local storage, as the UI's other
 //   preferences: it survives a restart, never leaves the computer and is
-//   shared only when the user copies the results. It belongs to one model
-//   on one firmware: another firmware starts afresh (`progressFor`).
+//   shared only when the user copies the results. Each keyboard model has
+//   its own, about one firmware: another firmware starts afresh, another
+//   model keeps its own (`bookFor`).
 // - The panel stays open beside every page: "Go there" opens a page, the
 //   guide waits at the side.
 // - The guide writes nothing to the keyboard. It only opens the pages that
@@ -19,15 +20,19 @@ import type { KeyboardInfo } from "../bindings/KeyboardInfo";
 import { aaStatusOf } from "./aa";
 import {
   answeredLater,
-  emptyProgress,
+  bookFor,
+  currentProgress,
+  emptyBook,
+  guideOffered,
   inviteShown,
   newlyChecked,
   openAt,
-  parseProgress,
-  progressFor,
+  parseBook,
+  withCurrent,
   withNote,
   withResult,
   type CheckFacts,
+  type GuideBook,
   type GuideGo,
   type GuideProgress,
   type GuideResult,
@@ -36,26 +41,35 @@ import {
 import { useLighting } from "./lighting";
 import { useActiveKeyboard, useApp } from "./store";
 
-const KEY = "ks.aaGuide.v1";
+/** Every keyboard's progress (`GuideBook`). */
+const KEY = "ks.aaGuide.v2";
+/** Keymotion 1.3's, one keyboard's progress: read into the book while
+ *  there is none yet, and left as it is (for a 1.3 installed again). */
+const KEY_V1 = "ks.aaGuide.v1";
 
-function load(): GuideProgress {
+function load(): GuideBook {
   try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? parseProgress(JSON.parse(raw)) : emptyProgress();
+    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(KEY_V1);
+    return raw ? parseBook(JSON.parse(raw)) : emptyBook();
   } catch {
-    return emptyProgress();
+    return emptyBook();
   }
 }
 
-function persist(p: GuideProgress) {
+function persist(book: GuideBook) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    localStorage.setItem(KEY, JSON.stringify(book));
   } catch {
     /* storage unavailable: the progress lasts until the app closes */
   }
 }
 
+const loaded = load();
+
 interface GuideStore {
+  /** Every keyboard's progress. */
+  book: GuideBook;
+  /** The progress of the keyboard the guide follows (`book.current`). */
   progress: GuideProgress;
   /** The panel is open. */
   open: boolean;
@@ -71,7 +85,8 @@ interface GuideStore {
 }
 
 export const useGuide = create<GuideStore>(() => ({
-  progress: load(),
+  book: loaded,
+  progress: currentProgress(loaded),
   open: false,
   openedAtMs: 0,
   laterNow: false,
@@ -79,10 +94,16 @@ export const useGuide = create<GuideStore>(() => ({
   attention: 0,
 }));
 
+/** Keep and show `book` (and `more` of the store with it). */
+function setBook(book: GuideBook, more?: Partial<GuideStore>) {
+  persist(book);
+  useGuide.setState({ ...more, book, progress: currentProgress(book) });
+}
+
+/** Change the progress of the keyboard the guide follows. */
 function update(change: (p: GuideProgress) => GuideProgress) {
-  const progress = change(useGuide.getState().progress);
-  persist(progress);
-  useGuide.setState({ progress });
+  const { book, progress } = useGuide.getState();
+  setBook(withCurrent(book, change(progress)));
 }
 
 /** Open the panel where the guide was left (the summary once every step
@@ -117,9 +138,9 @@ export function showStep(at: number) {
 
 /** "Not now" on the invitation; whether it was the last time it shows. */
 export function inviteLater(): boolean {
-  const { progress, last } = answeredLater(useGuide.getState().progress);
-  persist(progress);
-  useGuide.setState({ progress, laterNow: true });
+  const { book, progress: now } = useGuide.getState();
+  const { progress, last } = answeredLater(now);
+  setBook(withCurrent(book, progress), { laterNow: true });
   return last;
 }
 
@@ -166,9 +187,9 @@ export function checkFacts(kb: KeyboardInfo | null | undefined): CheckFacts | nu
   return { backup: s.backup !== null, writable: s.readOnly === null, readBack: s.readBack };
 }
 
-/** An "AA" keyboard on the cable that Keymotion can write to. */
+/** A keyboard the guide is for, and whether Keymotion can write to it. */
 function writableAa(kb: KeyboardInfo | null): { aaOnCable: boolean; writable: boolean } {
-  const aaOnCable = kb?.protocol === "ajazz-aa" && kb.connection === "usb";
+  const aaOnCable = guideOffered(kb);
   return { aaOnCable, writable: aaOnCable && !!kb?.aaStatus && kb.aaStatus.readOnly === null };
 }
 
@@ -191,23 +212,24 @@ export function useCornerRight(): string {
 }
 
 /** For the whole session (App): the progress follows the "AA" keyboard on
- *  the cable (another firmware starts afresh), "Not now" lasts until the
- *  keyboard is connected again, and while the panel is open the saves that
- *  read back are noted as its checks. */
+ *  the cable (its model's own; another firmware starts afresh), "Not now"
+ *  lasts until the keyboard is connected again, and while the panel is
+ *  open the saves that read back are noted as its checks. */
 export function useGuideFollow() {
   const kb = useActiveKeyboard();
-  const onCable = kb?.protocol === "ajazz-aa" && kb.connection === "usb";
+  const on = guideOffered(kb) ? kb : null;
+  const onCable = on !== null;
   useEffect(() => {
     if (!onCable && useGuide.getState().laterNow) useGuide.setState({ laterNow: false });
   }, [onCable]);
-  const modelId = onCable ? kb.modelId : null;
-  const model = onCable ? kb.modelName : null;
-  const firmware = onCable ? (kb.firmware?.trim() ?? "") : "";
+  const modelId = on?.modelId ?? null;
+  const model = on?.modelName ?? null;
+  const firmware = on?.firmware?.trim() ?? "";
   useEffect(() => {
     if (!modelId || !model || !firmware) return;
-    const now = useGuide.getState().progress;
-    const next = progressFor(now, { modelId, model, firmware });
-    if (next !== now) update(() => next);
+    const now = useGuide.getState().book;
+    const next = bookFor(now, { modelId, model, firmware });
+    if (next !== now) setBook(next);
   }, [modelId, model, firmware]);
   const open = useGuide((s) => s.open);
   const since = useGuide((s) => s.openedAtMs);

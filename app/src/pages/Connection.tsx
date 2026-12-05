@@ -2,8 +2,8 @@
 // the app can do over each connection, and the keyboard clock. The mode is
 // chosen only with the switch on the back of the keyboard; the app cannot
 // change it. A keyboard of AJAZZ's "AA" family (the AK980 PRO on firmware
-// 3.01) also shows its battery, that its support is new, and the backups
-// Keymotion saved of its settings.
+// 3.01, the AK980 V2 PRO) also shows its battery, that its support is new,
+// the test guide, and the backups Keymotion saved of its settings.
 
 import { Bluetooth, Check, Radio, Usb, type LucideIcon } from "lucide-react";
 import type { Connection as Conn } from "../bindings/Connection";
@@ -15,6 +15,7 @@ import { BetaNote, KeyboardNotices } from "../components/KeyboardNotices";
 import { ModeSwitch } from "../components/ModeSwitch";
 import { GuideEntry } from "../components/TestGuide";
 import { writeBlock } from "../lib/aa";
+import { guideOffered } from "../lib/aaGuideRules";
 import { connectionKey, modelTitle, percent, useT, type MessageKey } from "../lib/i18n";
 
 const COLUMNS: Conn[] = ["usb", "dongle", "bluetooth"];
@@ -100,7 +101,7 @@ export function Connection({ kb }: { kb: KeyboardInfo }) {
           {kb.protocol === "ajazz-aa" && (
             <div className="mt-3">
               {/* On the cable the test guide below is the way to tell us. */}
-              <BetaNote kb={kb} tell={kb.connection !== "usb"} />
+              <BetaNote kb={kb} tell={!guideOffered(kb)} />
             </div>
           )}
         </div>
@@ -109,7 +110,7 @@ export function Connection({ kb }: { kb: KeyboardInfo }) {
           <ModeSwitch value={kb.connection} />
           <span className="text-[12px] text-ink-3">{t("conn.switch.hint")}</span>
         </div>
-        {kb.protocol === "ajazz-aa" && kb.connection === "usb" && (
+        {guideOffered(kb) && (
           <div className="basis-full border-t border-line pt-4">
             <GuideEntry kb={kb} />
           </div>
