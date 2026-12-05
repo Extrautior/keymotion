@@ -480,9 +480,13 @@ pub fn support_request(app_name: &str, app_version: &str, windows: &str, details
 
 /// A device that looks like a 2.4 GHz receiver rather than a keyboard: one of
 /// SONiX's receiver ids (0xFEF9 to 0xFEFE), or "Dongle", "2.4G" or "Receiver"
-/// in its name, in any case and spacing. The same rule as the UI's card
+/// in its name, in any case and spacing, and never one on Bluetooth
+/// (receivers sit on USB). The same rule as the UI's card
 /// (app/src/lib/newFirmware.ts `looksLikeReceiver`).
 fn looks_like_receiver(k: &kb_core::UnknownKeyboard) -> bool {
+    if k.bus == kb_transport::hid::Bus::Bluetooth {
+        return false;
+    }
     if k.vid == kb_core::detect::SONIX_VID && (0xFEF9..=0xFEFE).contains(&k.pid) {
         return true;
     }
@@ -898,6 +902,14 @@ second line"
             (device(0x0C45, 0xFEF8, Some("AK980 PRO"), None), false),
             (device(0x0C45, 0xFEFF, None, None), false),
             (device(0x258A, 0xFEFE, Some("Gaming Keyboard"), None), false),
+            // Never a device on Bluetooth: receivers sit on USB.
+            (
+                kb_core::UnknownKeyboard {
+                    bus: kb_transport::hid::Bus::Bluetooth,
+                    ..device(0x0C45, 0xFEFC, Some("HS USB Dongle"), None)
+                },
+                false,
+            ),
         ] {
             let r = keyboard_details(&k, &[]);
             let first = r.lines().next().unwrap_or_default();

@@ -54,9 +54,11 @@ const RECEIVER_WORDS = ["dongle", "2.4g", "receiver"];
  *  one of SONiX's receiver ids, or "Dongle", "2.4G" or "Receiver" in its
  *  name. Keymotion works with the keyboard on its cable. The support
  *  request notes it too (app/src-tauri/src/diagnostics.rs
- *  `looks_like_receiver`, the same rule). */
+ *  `looks_like_receiver`, the same rule). A device on Bluetooth (the id's
+ *  bus, "0C45:FEFC:bluetooth") never is: receivers sit on USB. */
 export function looksLikeReceiver(k: { id: string; name: string | null }): boolean {
-  const [vid, pid] = ids(k.id);
+  const [vid, pid, bus] = ids(k.id);
+  if (bus === "BLUETOOTH") return false;
   const n = parseInt(pid ?? "", 16);
   if (vid === "0C45" && n >= RECEIVER_PIDS.first && n <= RECEIVER_PIDS.last) return true;
   const name = (k.name ?? "").toLowerCase().replace(/\s+/g, "");
