@@ -20,7 +20,7 @@ Keymotion works with the **AJAZZ AK980 PRO**. Many keyboards are built on the sa
 |---|---|---|---|---|
 | **AJAZZ AK980 PRO** | Everything | Typing, media keys and the knob | Typing, media keys, the knob and the battery level | <span class="km-status" data-s="works">Works · tested</span> |
 
-Shops sell this keyboard under more than one name. The one Keymotion is tested with came from AJAZZ's own store, listed as "AK980MAX … V2", with **AK980 V2** on the box. Over USB it gives SONiX as its maker and "AK980 PRO" as its name, and Keymotion recognizes it by that name. So the **AJAZZ AK980 V2** with the screen works too. Other AK980 versions, for example ones without the screen, may be different inside. Keymotion takes a keyboard for this one only if it gives that name and, when Keymotion checks it on connecting, is built the same way inside. Otherwise Keymotion sends nothing to it and offers **Request support** instead.
+Shops sell this keyboard under more than one name. The one Keymotion is tested with came from AJAZZ's own store, listed as "AK980MAX … V2", with **AK980 V2** on the box. Over USB it gives SONiX as its maker and "AK980 PRO" as its name, and Keymotion recognizes it by that name. So the **AJAZZ AK980 V2** with the screen works too. A keyboard that calls itself "AJAZZ AK980 V2 PRO" over USB is another one inside: see [AK980 V2 PRO](#ak980-v2-pro-beta). Other AK980 versions, for example ones without the screen, may be different inside. Keymotion takes a keyboard for this one only if it gives that name and, when Keymotion checks it on connecting, is built the same way inside. Otherwise Keymotion sends nothing to it and offers **Request support** instead.
 
 Keymotion is tested with the keyboard's firmware 1.06; on another version it asks you before it saves anything to the keyboard. AJAZZ's newest firmware, 3.01, uses a different set of commands; Keymotion supports it in beta, as described [below](#ak980-pro-on-firmware-301-beta).
 
@@ -51,9 +51,9 @@ An AK980 PRO on another AJAZZ firmware that Keymotion doesn't know yet gets noth
 
 ### The test guide
 
-To help us check firmware 3.01 on real keyboards, Keymotion offers an optional test guide: nine steps, about ten minutes. The **Connection** page offers it for any keyboard on firmware 3.01 on the USB cable; the invitation on the Overview shows only when Keymotion can also write to the keyboard. On firmware 1.06 you never see either. Your answers belong to the firmware they were given on: on another firmware the guide starts afresh.
+To help us check firmware 3.01 and the AK980 V2 PRO on real keyboards, Keymotion offers an optional test guide: nine steps, about ten minutes. The **Connection** page offers it for any keyboard on firmware 3.01, and for the AK980 V2 PRO, on the USB cable; the invitation on the Overview shows only when Keymotion can also write to the keyboard. On firmware 1.06 you never see either. Your answers belong to the keyboard and firmware they were given on: on another firmware the guide starts afresh, and each keyboard keeps its own.
 
-<Screenshot name="aa-guide-invite" alt="The Overview of a keyboard on firmware 3.01 with the invitation under the keyboard: Could you help us with the new keyboard firmware?, and the Start the test, Not now and Don't show again buttons" />
+<Screenshot name="aa-guide-invite" alt="The Overview of a keyboard on firmware 3.01 with the invitation under the keyboard: Could you help us test this keyboard?, and the Start the test, Not now and Don't show again buttons" />
 
 - **The invitation.** The Overview asks once: **Start the test**, **Not now** (it asks once more the next time you connect the keyboard) or **Don't show again**. It's a strip on the page, not a window: the page works as usual.
 - **Where it stays.** **Connection** always shows **Test guide**, with how far you got, and **Open the guide**.
@@ -67,6 +67,16 @@ To help us check firmware 3.01 on real keyboards, Keymotion offers an optional t
 The guide itself writes nothing to the keyboard: you save on the pages, as usual. One step, the screen, may replace the keyboard's clock page; choose **Skipped** to keep it.
 
 <Screenshot name="aa-guide-summary" alt="The test guide's last screen, Test finished: the nine steps with their answers, the text to send, and the Copy and open GitHub and Copy only buttons" />
+
+## AK980 V2 PRO (beta)
+
+The **AJAZZ AK980 V2 PRO** is another keyboard than the AK980 PRO above, though the names are close. Over USB it calls itself "AJAZZ AK980 V2 PRO", and it uses the same set of commands as firmware 3.01. Keymotion supports it in beta, over the USB cable. The name on the box doesn't decide which keyboard you have: connect the cable and open **Connection**, where Keymotion shows the name the keyboard gives.
+
+| Keyboard | USB cable | 2.4 GHz receiver | Bluetooth | Status |
+|---|---|---|---|---|
+| **AJAZZ AK980 V2 PRO** | Lighting effects and per-key color, live lighting, key mapping on both layers, macros, pictures on the screen, the clock and the battery level | Nothing yet | Nothing yet | <span class="km-status" data-s="testing">Being tested</span> |
+
+Nobody has tried Keymotion on this keyboard yet. What Keymotion knows about it comes from the details an owner sent with **Request support** and from AJAZZ's own keyboard tool. So it takes the same care as on firmware 3.01: a backup before the first write, a question before it first writes, and every save read back. Macros keep to the space AJAZZ's own tool uses on this keyboard. The [test guide](#the-test-guide) is offered on it too. Have one? Try the guide, or [tell us how it works](https://github.com/cebersaban44-rgb/keymotion/issues/new?template=keyboard.yml&title=%5BKeyboard%5D+AJAZZ+AK980+V2+PRO&model=AJAZZ+AK980+V2+PRO).
 
 ## Same platform, not tested yet
 

@@ -14,6 +14,55 @@ are only on GitHub. A change that concerns only one of them says so.
 
 ## [Unreleased]
 
+### Added
+
+- **AJAZZ AK980 V2 PRO, in beta:** the keyboard that calls itself "AJAZZ
+  AK980 V2 PRO" over USB is another keyboard than the AK980 PRO, with the
+  same set of commands as firmware 3.01. Over the USB cable, Keymotion now
+  works with it: lighting effects and per-key color, live lighting, key
+  mapping on both layers, macros, pictures on the screen, the clock and the
+  battery level. Nobody has tried Keymotion on one yet, so **Connection** and
+  the Overview mark it **In beta**, and Keymotion takes the same care as on
+  firmware 3.01: a backup before it can write, the **Untested firmware**
+  question before the first write of a session, and every save read back.
+  Over its 2.4 GHz receiver and Bluetooth, Keymotion sends nothing. Thanks to
+  [@MrFancyBugg](https://github.com/MrFancyBugg) for sending its details.
+- **Test guide on the AK980 V2 PRO:** the optional test guide is offered on
+  it too. The invitation and the top of the guide name the keyboard and its
+  firmware, and each keyboard keeps its own answers, so an AK980 PRO and an
+  AK980 V2 PRO never mix. The welcome page lists both under **Supported
+  keyboards**.
+- **A 2.4 GHz receiver on its own:** when what you plugged in looks like a
+  2.4 GHz receiver Keymotion doesn't know, the **This keyboard isn't
+  supported yet** card says to connect the keyboard with its USB cable and, if
+  it has a connection switch, set it to USB; **Request support** notes that
+  it looks like a receiver.
+
+### Changed
+
+- **Other brands' receivers:** a 2.4 GHz receiver counts as the AK980 PRO's
+  only when it gives the AK980 PRO's name. Other brands use the same USB ID
+  for their receivers; they no longer show as the AK980 PRO's receiver and get
+  **Request support** instead. Keymotion never sent anything to them.
+
+### Fixed
+
+- **AJAZZ's advanced keys (firmware 3.01):** keys set up in AJAZZ's web tool
+  as advanced keys (Mod-Tap, Toggle or SOCD, for example) no longer stop
+  Keymotion from saving anything to the keyboard. Keymotion leaves those keys
+  as they are.
+- **Per-key color (firmware 3.01):** saving or restoring per-key colors leaves
+  the places of the keyboard's color table that belong to no key as the
+  keyboard holds them, as AJAZZ's own tool does. Before, Keymotion cleared
+  them.
+
+### Security
+
+- **Firmware update mode:** Keymotion never sends the byte sequences that
+  switch a keyboard's chip to its firmware update mode, not even inside
+  colors or macros. AJAZZ's own tool lists one more such sequence, for
+  another chip; Keymotion now refuses that one too, on every keyboard.
+
 ## [1.3.1] - 2026-12-04
 
 Two fixes, and the app's framework is up to date.

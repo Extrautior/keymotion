@@ -71,6 +71,9 @@ Settings travel over the USB cable: that is how the keyboard is built.
 > [!NOTE]
 > AJAZZ's newest firmware for the AK980 PRO, 3.01 ("AK980 Led v2 Firmware 769"), uses a different set of commands. Keymotion supports it in beta over the USB cable: the support is new and still being tested, and an optional [test guide](https://cebersaban44-rgb.github.io/keymotion/help/keyboards/#the-test-guide) in the app helps us check it. AJAZZ offers no way back to the older firmware, so don't install it just for Keymotion. [More in the FAQ](https://cebersaban44-rgb.github.io/keymotion/help/faq/#should-i-install-ajazzs-newest-firmware).
 
+> [!NOTE]
+> The **AJAZZ AK980 V2 PRO**, which calls itself "AJAZZ AK980 V2 PRO" over USB, is another keyboard than the AK980 PRO, with the same commands as firmware 3.01. Keymotion supports it in beta over the USB cable. Nobody has tried it on one yet, and the optional [test guide](https://cebersaban44-rgb.github.io/keymotion/help/keyboards/#the-test-guide) in the app helps us check it. [What works](https://cebersaban44-rgb.github.io/keymotion/help/keyboards/#ak980-v2-pro-beta).
+
 ### Same platform, not tested yet
 
 According to other open-source projects that measured them on real keyboards, these appear to use the same commands as the AK980 PRO. Keymotion doesn't work with them yet: a keyboard is added only after someone has tried it, because the limits that keep it safe differ from model to model.
