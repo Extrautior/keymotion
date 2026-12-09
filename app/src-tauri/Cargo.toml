@@ -56,7 +56,7 @@ windows = { workspace = true, features = [
     "Web_Http_Filters",
     "Web_Http_Headers",
 ] }
-windows-version = "0.100"
+windows-version = "0.101"
 
 [lints]
 workspace = true
