@@ -79,6 +79,6 @@ The keyboard can't report its key mapping, so the page shows what you last saved
 On AJAZZ's firmware 3.01 it's different: the page shows the key mapping on the keyboard itself, read from it, including keys set in other programs, and says when it was read. A key that does something Keymotion can't show or change is marked **Set in another program**, and saving keeps it as it is. On the Fn layer, a key that runs one of the keyboard's own functions, such as a factory reset or a mode switch, is marked ƒ, **The keyboard's own function**: it can't be changed, and Keymotion keeps it as it is. If the keys changed in another program since Keymotion read them, nothing is written: "The keyboard's keys changed in another program since Keymotion read them. The page now shows them; make your change again."
 </Aside>
 
-<Aside type="note" title="Needs the USB cable">
-You can change keys while the keyboard is connected with the 2.4 GHz receiver or Bluetooth. To save them, connect the USB cable and set the switch on the back of the keyboard to the middle.
+<Aside type="note" title="Saving over the 2.4 GHz receiver">
+Key mapping on both layers can be saved over the 2.4 GHz receiver. Up to 16 changed keys are sent one by one; more changes send the whole layer in one stored write. The first time, when Keymotion has no record of the keyboard's layout, it asks you to confirm that the keyboard uses its factory layout, or to connect the USB cable once.
 </Aside>

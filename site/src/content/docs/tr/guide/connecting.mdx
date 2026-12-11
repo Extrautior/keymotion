@@ -8,7 +8,7 @@ description: AJAZZ AK980 PRO'nun arkasındaki anahtar, USB kablosu ve Keymotion'
 import Screenshot from "~/components/Screenshot.astro";
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-AJAZZ AK980 PRO bilgisayarınıza üç yoldan bağlanır. Üçünde de yazabilirsiniz, ama Keymotion klavyenin ayarlarını yalnızca USB kablosuyla değiştirir.
+AJAZZ AK980 PRO bilgisayarınıza üç yoldan bağlanır. Üçünde de yazabilirsiniz. Keymotion klavyenin ayarlarının çoğunu USB kablosuyla ve 2.4 GHz alıcıyla değiştirir; ekrandaki görseller ve canlı önizlemeler kablo ister.
 
 ## Arkadaki anahtar
 
@@ -32,8 +32,8 @@ USB ortadaki konumdur. Keymotion anahtarı sizin yerinize çeviremez; uygulamada
 
 Klavyeyi taktığınızda, çıkardığınızda ya da anahtarı çevirdiğinizde Keymotion bunu fark eder; uygulamayı yeniden başlatmanız gerekmez.
 
-<Aside type="tip" title="Yalnızca kablo yetmez">
-Ayarlar için ikisi birden gerekir: takılı kablo ve ortadaki anahtar. Kablo takılıyken ayar sayfaları kilitli kalıyorsa önce anahtara bakın.
+<Aside type="tip" title="USB kablosunda anahtar da önemli">
+USB kablosunda ayarlar için ikisi birden gerekir: takılı kablo ve ortadaki anahtar. Kablo takılıyken ayar sayfaları kilitli kalıyorsa önce anahtara bakın.
 </Aside>
 
 ## Her bağlantıda neler çalışır
@@ -41,16 +41,23 @@ Ayarlar için ikisi birden gerekir: takılı kablo ve ortadaki anahtar. Kablo ta
 | | USB kablo | 2.4 GHz alıcı | Bluetooth |
 |---|---|---|---|
 | Yazma, medya tuşları ve döner düğme | Kullanılabilir | Kullanılabilir | Kullanılabilir |
-| Işık efektleri ve tuş başına renk | Kullanılabilir | — | — |
-| Tuş atama ve makrolar | Kullanılabilir | — | — |
+| Işık efektleri ve tuş başına renk | Kullanılabilir | Kullanılabilir | — |
+| Tuş atama ve makrolar | Kullanılabilir | Kullanılabilir | — |
+| Klavye ayarları (uyku, tuş tepkisi, Fn anahtarı, kısayol kilitleri) | — | Kullanılabilir | — |
 | Ekranda görsel ve GIF | Kullanılabilir | — | — |
-| Saat eşitleme | Kullanılabilir | — | — |
+| Saat eşitleme | Kullanılabilir | Kullanılabilir | — |
+| Müziğe tepki veren aydınlatma | Kullanılabilir | Kullanılabilir | — |
 | Canlı ışık ve kartlar | Kullanılabilir | — | — |
-| Pil düzeyi | Son okuma | — | Kullanılabilir |
+| Pil düzeyi | Son okuma | Kullanılabilir | Kullanılabilir |
 
 - **Canlı ışık ve kartlar**; odak zamanlayıcısını, sistem göstergelerini, hatırlatıcıları, takvimi, çalan şarkıyı ve oyun oturumunu tuşlarda ve ekranda gösterir.
-- **Pil düzeyi.** Keymotion pil düzeyini Bluetooth'ta okur. Kabloda klavye pil düzeyini bildirmez; bu yüzden Keymotion son Bluetooth okumasını gösterir, [Genel bakış](/keymotion/tr/guide/overview/) da klavyenin şarj olup olmadığını söyler. AJAZZ'ın 3.01 klavye yazılımında klavye pil düzeyini kabloda da bildirir; Keymotion da onu gösterir.
-- **2.4 GHz alıcı.** Klavyeyle yazabilirsiniz, ama Keymotion alıcı üzerinden henüz ayar değiştiremez. Alıcının takılı olduğunu görür, ama klavyenin açık ve alıcıya bağlı olup olmadığını henüz anlayamaz.
+- **Işık efektleri ve tuş başına renk.** İkisi de alıcı üzerinden kaydedilir. Boyarken tasarımı tuşlarda canlı göstermek USB kablosu ister; sayfa bu arada tasarımı gösterir.
+- **Klavye ayarları.** Uyku, tuş tepkisi, Fn tuşunun anlık ya da aç/kapa davranışı ve kısayol kilitleri şimdilik yalnızca 2.4 GHz alıcı üzerinden yazılır: kablo, henüz doğrulanmamış farklı bir komut kullanır. Bkz. [Klavye ayarları](/keymotion/tr/guide/connection/#klavye-ayarları).
+- **Pil düzeyi.** Keymotion pil düzeyini Bluetooth'ta okur. Kabloda klavye pil düzeyini bildirmez; bu yüzden Keymotion son Bluetooth okumasını gösterir, [Genel bakış](/keymotion/tr/guide/overview/) da klavyenin şarj olup olmadığını söyler. AJAZZ'ın 3.01 klavye yazılımında klavye pil düzeyini kabloda da bildirir; Keymotion da onu gösterir. 2.4 GHz alıcıda Keymotion pil düzeyini alıcı üzerinden klavyeye sorar; uyuyan klavye bir tuşa basıldıktan sonra yeniden yanıt verir ve Keymotion yaklaşık 30 saniye içinde yeniden bakar.
+- **2.4 GHz alıcı.** Keymotion klavyeyle alıcı üzerinden konuşur: aydınlatma, tuş başına renkler, müzik aydınlatması, tuş atama, makrolar, klavye ayarları ve saat bununla çalışır. Ekrandaki görseller ve GIF'ler, canlı ışık ve kartlar ile canlı önizlemeler USB kablosu ister. Klavye yanıt vermezse uykuda olabilir: bir tuşa basın, Keymotion yaklaşık 30 saniye içinde yeniden bakar.
+- **Bluetooth.** Yazabilirsiniz ve Keymotion pil düzeyini okur. Bluetooth'ta başka hiçbir şey çalışmaz.
+
+Kaydedilen her değişiklik klavyenin belleğine bir yazmadır. Keymotion hiçbir şey değişmediyse yazmayı atlar ve günlük yazma sınırını korur. Müzik aydınlatması klavyede saklanmaz.
 
 Uygulamanın içindeki araçlar her bağlantıda, klavye olmadan da çalışır: odak zamanlayıcısı süreyi uygulamada sayar, hatırlatıcılar Windows bildirimi gösterir, ekran kütüphanesinde görsel hazırlayabilirsiniz. Yalnızca klavyede gösterdikleri için kablo gerekir.
 

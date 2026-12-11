@@ -1,6 +1,6 @@
 ---
 title: Protokol ayrıntıları
-description: AJAZZ AK980 PRO'nun iki komut ailesi hakkında USB ve Bluetooth üzerinden bilinenler, komut ve ekran kanallarının işleyişi, hangi komutların kapalı olduğu ve neden.
+description: AJAZZ AK980 PRO'nun iki komut ailesi hakkında USB ve Bluetooth üzerinden bilinenler, 2.4 GHz alıcının protokolü, komut ve ekran kanallarının işleyişi, hangi komutların kapalı olduğu ve neden.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
@@ -24,15 +24,35 @@ Bu komutların birçoğu klavyenin kalıcı belleğine yazar. Onları elle gönd
 
 ## Kimlik ve bağlantı modları
 
-Bağlantıyı arkadaki anahtar seçer. Soldan sağa **2.4G · USB · BT** yazar; USB ortadaki konumdur. Ayarlar yalnızca USB kablosundan gider.
+Bağlantıyı arkadaki anahtar seçer. Soldan sağa **2.4G · USB · BT** yazar; USB ortadaki konumdur. Ayarların çoğu USB kablosu ve 2.4 GHz alıcı üzerinden gider; ekrandaki görseller ve GIF'ler ile canlı önizlemeler kablo ister.
 
 | Mod | Windows'un gördüğü | Keymotion'ın yaptığı |
 |---|---|---|
 | USB kablo | VID `0C45`, PID `8009`. Üretici dizgesi `SONiX`, ürün dizgesi `AK980 PRO`. | Her şey. Uygulama VID, PID, USB veri yolu ve ürün adında "AK980 PRO" geçmesine bakar. |
 | Bluetooth | Ad `AK980 PRO-1`; son ek Bluetooth kanalıdır. PnP kimliği: VID `0C45`, PID `FEFE`, sürüm `0x0138`. | Pil düzeyini okur. Bluetooth'ta üreticiye özel kanal yoktur. |
-| 2.4 GHz alıcı | USB veri yolunda VID `0C45`, PID `FEFE`, `FF60` usage page'inde üreticiye özel bir koleksiyon. Bu bilgi model dosyasından gelir; burada ölçülmedi. | Alıcının takılı olduğunu gösterir. Ona hiçbir şey gönderilmediği için arkasındaki klavyenin açık olup olmadığı bilinmez. |
+| 2.4 GHz alıcı | USB veri yolunda VID `0C45`, PID `FEFE`, MI_03 arayüzü, `FF60` usage page'inde üreticiye özel bir koleksiyon ve 32 baytlık raporlar. | Klavyeyle alıcı üzerinden konuşur: aydınlatma, tuş başına renkler, müzik aydınlatması, tuş atama, makrolar, klavye ayarları, saat ve pil düzeyi. Ekrandaki görseller ve GIF'ler ile canlı önizlemeler kablo ister. Bkz. [2.4 GHz alıcı](#24-ghz-alıcı). |
 
-Alıcı ile Bluetooth aynı `0C45:FEFE` kimliğini taşır; uygulama ikisini veri yoluna bakarak ayırır. Alıcı, klavye açık olsun olmasın görünür; klavye Bluetooth'la da bağlıysa uygulama o bağlantıyı gösterir. Windows klavye yazılımının sürümünü yalnızca kabloda bildirir; alıcıda ya da Bluetooth'ta radyonun kendi sürümünü verir.
+Alıcı ile Bluetooth aynı `0C45:FEFE` kimliğini taşır; uygulama ikisini veri yoluna bakarak ayırır. Alıcı, klavye açık olsun olmasın görünür; Keymotion klavyeye alıcı üzerinden sorar ve uyuyan klavye bir tuşa basıldıktan sonra yeniden yanıt verir, yaklaşık 30 saniye içinde yeniden bakılır. Klavye Bluetooth'la da bağlıysa uygulama o bağlantıyı gösterir. Windows klavye yazılımının sürümünü yalnızca kabloda bildirir; alıcıda ya da Bluetooth'ta radyonun kendi sürümünü verir.
+
+## 2.4 GHz alıcı
+
+Alıcı, kendi başına bir HID aygıtıdır ve Windows'un standart HID sürücüsüyle çalışır; Keymotion kendi sürücüsünü kurmaz. MI_03 arayüzünü, `FF60` usage page'inde üreticiye özel bir koleksiyonu ve 32 baytlık raporları kullanır.
+
+Bir yazma 33 bayttır: rapor kimliği `00`, ardından 31 bayt veri ve bir sağlama toplamı; toplam, ilk 32 baytın toplamının 256'ya bölümünden kalandır. Klavye, raporun 1–3. baytlarını yaklaşık 10–25 ms içinde geri yansıtır.
+
+| Komut | Baytlar | Ne yapar |
+|---|---|---|
+| Pil | `20 01` | Pil düzeyini ve bağlantı durumunu okur |
+| Aydınlatma | `05 10` | Işık efektini saklar; `0x80` kipi tuş başına renkleri seçer |
+| Tek tuş | `03 04` (temel) ya da `0D 04` (Fn), ardından LED indeksi ve 4 baytlık girdi | O katmanda tek bir tuşu değiştirir |
+| Katmanın tamamı | `10` (temel) ya da `12` (Fn) | Katmanı 28 baytlık 21 sayfa olarak yazar; son sayfa `0x10` bayttır |
+| Tuş başına tablo | `14` | Tuş başına tabloyu 21 sayfa olarak yazar |
+| Makrolar | `09 SIZE PAGE` | Makro kümesini yükler |
+| Klavye ayarları | `07 10` | Uyku, tuş tepkisi, Fn tuşu kipi ve kısayol kilitlerini yazar |
+| Saat | `0C 10` | Klavyenin saatini ayarlar |
+| Müzik | `0B 1C` | Canlı müzik aydınlatması, yalnızca RAM'de |
+
+Müzik dışındaki her komut klavyede saklanır. Sıfırlama komutları hiçbir zaman gönderilmez.
 
 ## USB arayüzleri
 
@@ -199,6 +219,7 @@ Bir sayfa başarısız olursa uygulama oturumu `04 02` ile kapatır. GIF sayfas�
 ## Pil ve şarj
 
 - **USB:** Klavye kabloda pil düzeyi bildirmez. Tanımlayıcılarında pil usage'ı yoktur ve kendiliğinden bir şey göndermez. Klavye yazılımı şarj olurken Fn tuşunu kırmızı yakar, pil dolunca söndürür; uygulama bunu `04 F5` ile okur ve şarj durumunu gösterir.
+- **2.4 GHz alıcı:** `20 01` komutu pil düzeyini ve bağlantı durumunu döndürür.
 - **Bluetooth:** Standart GATT Battery Service okunabilir (ilk denemede %94).
 
 Klavye Bluetooth'ta yalnızca standart HID raporları (sistem denetimleri, LED çıkışıyla birlikte boot klavye, fare, NKRO klavye, tüketici denetimleri, topuz için Windows Dial ve Apple Fn tuşuyla birlikte Eject) ile pil servisini sunar. Üreticiye özel GATT servisi radyo yongasının yazılım güncelleme kanalıdır.
@@ -229,7 +250,7 @@ Klavye Bluetooth'ta yalnızca standart HID raporları (sistem denetimleri, LED �
 | Ekran kanalında feature okumak ve ekran sayfalarını SET_REPORT ile göndermek | Benzer klavyelerde bir feature okuması klavye yazılımını güç kesilene kadar kilitledi, SET_REPORT ile gönderilen sayfalar da onu çökertti. Sayfalar her zaman output raporu olarak gider; `kb-transport` de `FF68` üzerinde GET_FEATURE'ı reddeder. |
 | Ekran yüklemesinden sonra `04 F0` | Başka projelere göre animasyonu yeniden başlatıyor ve yükleme kalıcı olmuyor. Yükleme yalnızca `04 02` ile kapatılır. |
 | 140 kareyi ya da 2.215 sayfayı aşan yüklemeler | Bir AULA F108 Pro'da sınırını aşan bir animasyon klavyenin menü görsellerinin üzerine yazdı ve bu kalıcı oldu. Burada ölçülen en büyük yükleme 135 karedir. |
-| 2.4 GHz alıcıya komut göndermek | Alıcı üzerinden burada hiçbir şey ölçülmedi. |
+| 2.4 GHz alıcı üzerinden sıfırlama komutları | Klavyeyi sıfırlarlar; Keymotion bunları hiçbir zaman göndermez. |
 
 ## "AA" ailesi: klavye yazılımı 769
 

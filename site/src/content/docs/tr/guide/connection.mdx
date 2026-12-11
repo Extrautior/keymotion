@@ -12,15 +12,15 @@ import { Aside } from "@astrojs/starlight/components";
 
 ## Şu anki bağlantı
 
-İlk kart bağlantının adını (**USB kablo**, **2.4 GHz alıcı** ya da **Bluetooth**) ve bu bağlantının neye izin verdiğini tek cümleyle söyler:
+İlk kart bağlantının adını (**USB kablo**, **2.4 GHz alıcı** ya da **Bluetooth**) ve bu bağlantının neye izin verdiğini özetler:
 
 | Bağlantı | Sayfada yazan |
 |---|---|
-| USB kablo | **Uygulamanın bütün özellikleri kullanılabilir.** |
-| 2.4 GHz alıcı | **2.4 GHz alıcı takılı, ama Keymotion klavyenizin açık ve alıcıya bağlı olup olmadığını henüz anlayamıyor. Ayarları değiştirmek için USB kablosunu kullanın.** |
+| USB kablo | **Klavye ayarları dışında her şey kullanılabilir; onlar 2.4 GHz alıcı üzerinden yazılır.** |
+| 2.4 GHz alıcı | **Klavye 2.4 GHz alıcı üzerinden yanıt veriyor. Aydınlatma, tuş başına renkler, müzik aydınlatması, tuş atama, makrolar, klavye ayarları ve saat bu bağlantıyla çalışır; ekran görüntüsü ve canlı önizlemeler için USB kablosu gerekir.** Klavye yanıt vermezse kart uykuda, kapalı, menzil dışında ya da başka bir moda geçmiş olabileceğini söyler ve bir tuşa basmanızı ister. |
 | Bluetooth | **Klavyeniz çalışıyor. Bu bağlantıda yalnızca pil düzeyi okunur.** |
 
-Keymotion alıcıya henüz hiçbir şey göndermediği için arkasındaki klavyeyi göremez. Klavye Bluetooth'la bağlıyken alıcı takılı kalırsa sayfada **Bluetooth** görünür.
+Keymotion klavyeye alıcı üzerinden sorar. Uyuyan klavye bir tuşa basıldıktan sonra yeniden yanıt verir ve Keymotion yaklaşık 30 saniye içinde yeniden bakar. Klavye Bluetooth'la bağlıyken alıcı takılı kalırsa sayfada **Bluetooth** görünür.
 
 Altında klavyenin bilgileri durur: **Aygıt** satırında model, kabloda **Klavye yazılımı** sürümü. Bluetooth'ta **Bluetooth adı**, klavyenin üç Bluetooth kanalından hangisinde olduğunu gösteren **Kanal** ve **Bluetooth adresi** görünür.
 
@@ -33,11 +33,22 @@ Tablo, Keymotion'ın USB kabloyla, 2.4 GHz alıcıyla ve Bluetooth'la neler yapa
 - Onay işareti **Kullanılabilir**, çizgi **Kullanılamaz** demektir.
 - Pil satırındaki **Son okuma**, Keymotion'ın kabloda Bluetooth'tan en son okuduğu pil düzeyini gösterdiği anlamına gelir.
 
-Tablonun altındaki iki not, canlı ışık ve kartların odak zamanlayıcısını, sistem göstergelerini, hatırlatıcıları, takvimi ve çalan şarkıyı kapsadığını; ayarların yalnızca USB kablosuyla, arkadaki anahtar ortadayken değiştirilebildiğini söyler.
+Tablonun altındaki iki not, canlı ışık ve kartların odak zamanlayıcısını, sistem göstergelerini, hatırlatıcıları, takvimi ve çalan şarkıyı kapsadığını; ekran görüntüsü ve canlı önizlemelerin USB kablosu istediğini söyler.
 
 <Aside type="note" title="3.01 klavye yazılımında (deneme aşamasında)">
 AJAZZ'ın 3.01 klavye yazılımında **Klavye yazılımı** satırında 3.01 yazar ve yanında **Deneme aşamasında** işareti ve bu desteğin yeni olduğunu söyleyen bir not bulunur. Altında **Deneme rehberi**, [deneme rehberinde](/keymotion/tr/help/keyboards/#deneme-rehberi) ne kadar ilerlediğinizi söyler; **Rehberi aç** onu açar. Klavye pil düzeyini kabloda da bildirdiği için bilgilerde **Pil** satırı da görünür ve pil düzeyi kabloda da kullanılabilir. Sayfa, Keymotion'ın klavyeden aldığı yedekleri **Klavye yedekleri** altında listeler: bkz. [3.01 klavye yazılımında klavyenin yedeği](/keymotion/tr/help/recovery/#301-klavye-yazılımında-klavyenin-yedeği). **Klavye saati** kartı, eşitlemenin ekranı saat sayfasına geçirdiğini söylemez: bu klavye yazılımında bu bilinmiyor. AK980 V2 PRO'da da aynısı görünür; onun klavye yazılımı 1.29'dur.
 </Aside>
+
+## Klavye ayarları
+
+**Klavye ayarları** kartı klavyenin kendisinde yaşayan seçenekleri yazar:
+
+- **Uyku:** asla, 1, 5 ya da 30 dakika.
+- **Tuş tepkisi:** 1 ile 5 arası seviyeler. Düşük olan daha hızlıdır: 1. seviyede yaklaşık 5–6 ms, 2.4 GHz alıcıda 5. seviyede yaklaşık 20 ms'ye kadar.
+- **Fn tuşu:** basılı tutulduğunda **Anlık** ya da **Aç/Kapa**.
+- **Devre dışı kısayollar:** Win tuşu, Alt+Tab ve Alt+F4.
+
+Bu seçenekler şimdilik yalnızca 2.4 GHz alıcı üzerinden yazılır: kablo, henüz doğrulanmamış farklı bir komut kullanır. Arkadaki anahtarı **2.4G** konumuna alın. Hepsi tek bir kalıcı yazmayla birlikte gönderilir. Klavye bunları geri okuyamaz; bu yüzden kart gönderdiğinin kaydını tutar ve siz kendinizinkini uygulayana kadar gösterilen değerler AJAZZ'ın varsayılanlarıdır.
 
 ## Klavye saati
 
@@ -45,10 +56,10 @@ Klavyenin ekranında bir saat sayfası vardır. **Klavye saati** kartı bu saati
 
 - Kart, saatin ne kadar önce eşitlendiğini ya da **Henüz eşitlenmedi** yazar. Üstüne gelince tam tarih ve saat çıkar.
 - **Şimdi eşitle**, klavyenin saatini bilgisayarınızın saatine ayarlar. Eşitleme, klavyenin ekranını saat sayfasına da geçirir.
-- **Bağlanınca eşitle**, klavye USB ile bağlandığında saati kendiliğinden eşitler; bunu günde en fazla bir kez yapar. Başta açıktır.
+- **Bağlanınca eşitle**, klavye USB ile ya da 2.4 GHz alıcıyla bağlandığında saati kendiliğinden eşitler; bunu günde en fazla bir kez yapar. Başta açıktır.
 - Klavyenizin yazılım sürümü Keymotion'la denenmemişse saat sizin onayınızı bekler: Keymotion kaydetmeden önceki gibi **Klavye yazılımı denenmedi** diye sorar ve saati ancak **Devam et**'ten sonra ayarlar.
 
-2.4 GHz alıcıyla ya da Bluetooth'la kartta **Eşitlemek için kabloyu takın ve arkadaki anahtarı ortaya alın.** yazar ve **Şimdi eşitle** tıklanamaz.
+Bluetooth'ta kartta **Eşitlemek için klavyeyi USB kablosuyla ya da 2.4 GHz alıcıyla bağlayın.** yazar ve **Şimdi eşitle** tıklanamaz.
 
 <Aside type="note">
 Klavye bağlı değilken bu sayfada hoş geldiniz sayfası görünür; [İlk açılış](/keymotion/tr/guide/first-launch/) sayfasına bakın.

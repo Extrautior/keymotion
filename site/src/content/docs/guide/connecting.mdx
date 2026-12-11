@@ -8,7 +8,7 @@ description: The switch on the back of the AJAZZ AK980 PRO, the USB cable, and w
 import Screenshot from "~/components/Screenshot.astro";
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-The AJAZZ AK980 PRO connects to your computer in three ways. You can type over all three, but Keymotion changes the keyboard's settings only over the USB cable.
+The AJAZZ AK980 PRO connects to your computer in three ways. You can type over all three. Keymotion changes most of the keyboard's settings over the USB cable and the 2.4 GHz receiver; images on the screen and live previews need the cable.
 
 ## The switch on the back
 
@@ -32,8 +32,8 @@ USB is the middle position. Keymotion can't move the switch for you: the switch 
 
 Keymotion notices when you plug the keyboard in, unplug it or move the switch, so you don't need to restart the app.
 
-<Aside type="tip" title="The cable alone isn't enough">
-Settings need both: the cable plugged in, and the switch in the middle. If the settings pages stay locked while the cable is in, check the switch first.
+<Aside type="tip" title="For the USB cable, the switch matters too">
+Over the USB cable, settings need both: the cable plugged in, and the switch in the middle. If the settings pages stay locked while the cable is in, check the switch first.
 </Aside>
 
 ## What works over each connection
@@ -41,16 +41,23 @@ Settings need both: the cable plugged in, and the switch in the middle. If the s
 | | USB cable | 2.4 GHz receiver | Bluetooth |
 |---|---|---|---|
 | Typing, media keys, and the knob | Available | Available | Available |
-| Lighting effects and per-key color | Available | — | — |
-| Key mapping and macros | Available | — | — |
+| Lighting effects and per-key color | Available | Available | — |
+| Key mapping and macros | Available | Available | — |
+| Keyboard settings (sleep, key response, Fn key, shortcut locks) | — | Available | — |
 | Images and GIFs on the screen | Available | — | — |
-| Clock sync | Available | — | — |
+| Clock sync | Available | Available | — |
+| Music-reactive lighting | Available | Available | — |
 | Live lighting and cards | Available | — | — |
-| Battery level | Last reading | — | Available |
+| Battery level | Last reading | Available | Available |
 
 - **Live lighting and cards** means the focus timer, the system gauges, reminders, the calendar, the song that is playing and the game session, shown on the keys and the screen.
-- **Battery level.** Keymotion reads the battery level over Bluetooth. Over the cable the keyboard doesn't report it, so Keymotion shows the last Bluetooth reading instead, and the [Overview](/keymotion/guide/overview/) shows whether the keyboard is charging. On AJAZZ's firmware 3.01, the keyboard reports its battery over the cable too, and Keymotion shows that.
-- **2.4 GHz receiver.** You can type, but Keymotion can't change the keyboard's settings over the receiver yet. It sees that the receiver is plugged in, but it can't tell yet whether the keyboard is turned on and connected to it.
+- **Lighting effects and per-key color.** Both save over the receiver. While you paint, showing the design on the keys live needs the USB cable; the page shows it in the meantime.
+- **Keyboard settings.** Sleep, key response, the Fn key's momentary or toggle behaviour and the shortcut locks are written over the 2.4 GHz receiver only for now: the cable uses a different command that isn't verified yet. See [Keyboard settings](/keymotion/guide/connection/#keyboard-settings).
+- **Battery level.** Keymotion reads the battery level over Bluetooth. Over the cable the keyboard doesn't report it, so Keymotion shows the last Bluetooth reading instead, and the [Overview](/keymotion/guide/overview/) shows whether the keyboard is charging. On AJAZZ's firmware 3.01, the keyboard reports its battery over the cable too, and Keymotion shows that. Over the 2.4 GHz receiver, Keymotion asks the keyboard through the receiver; a sleeping keyboard answers again after a key press, and Keymotion checks again within about 30 seconds.
+- **2.4 GHz receiver.** Keymotion talks to the keyboard through the receiver: lighting, per-key colors, music lighting, key mapping, macros, keyboard settings and the clock work over it. Images and GIFs on the screen, live lighting and cards, and live previews need the USB cable. If the keyboard doesn't answer, it may be asleep: press a key, and Keymotion checks again within about 30 seconds.
+- **Bluetooth.** You can type, and Keymotion reads the battery level. Nothing else works over Bluetooth.
+
+Every saved change is a write to the keyboard's memory. Keymotion skips the write when nothing changed and keeps its daily write limit. Music lighting isn't stored on the keyboard.
 
 The tools inside the app work over every connection, and without the keyboard: the focus timer counts down in the app, reminders show Windows notifications, and you can prepare pictures in the screen library. Only what they show on the keyboard needs the cable.
 

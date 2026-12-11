@@ -1,6 +1,6 @@
 ---
 title: Protocol reference
-description: What is known about the AJAZZ AK980 PRO's two command families over USB and Bluetooth, how their command and screen channels work, and which commands are blocked and why.
+description: What is known about the AJAZZ AK980 PRO's two command families over USB and Bluetooth, the 2.4 GHz receiver's protocol, how their command and screen channels work, and which commands are blocked and why.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
@@ -24,15 +24,35 @@ Several of these commands write the keyboard's permanent memory. Don't send them
 
 ## Identity and connection modes
 
-A switch on the back picks the connection. From left to right it reads **2.4G · USB · BT**; USB is the middle position. Settings travel only over the USB cable.
+A switch on the back picks the connection. From left to right it reads **2.4G · USB · BT**; USB is the middle position. Most settings travel over the USB cable and the 2.4 GHz receiver; images and GIFs on the screen and live previews need the cable.
 
 | Mode | How Windows sees it | What Keymotion does |
 |---|---|---|
 | USB cable | VID `0C45`, PID `8009`. Manufacturer string `SONiX`, product string `AK980 PRO`. | Everything. The app matches VID, PID, the USB bus and "AK980 PRO" in the product name. |
 | Bluetooth | Name `AK980 PRO-1`; the suffix is the Bluetooth channel. PnP ID: VID `0C45`, PID `FEFE`, version `0x0138`. | Reads the battery level. There is no vendor channel over Bluetooth. |
-| 2.4 GHz receiver | VID `0C45`, PID `FEFE` on the USB bus, with a vendor collection on usage page `FF60`. This comes from the model file and has not been measured here. | Shows that the receiver is plugged in. Nothing is sent to it, so whether the keyboard behind it is on is not known. |
+| 2.4 GHz receiver | VID `0C45`, PID `FEFE` on the USB bus, interface MI_03, with a vendor collection on usage page `FF60` and 32-byte reports. | Talks to the keyboard through the receiver: lighting, per-key colors, music lighting, key mapping, macros, keyboard settings, the clock and the battery level. Images and GIFs on the screen and live previews need the cable. See [The 2.4 GHz receiver](#the-24-ghz-receiver). |
 
-The receiver and Bluetooth share `0C45:FEFE`, so the app tells them apart by bus. The receiver shows up whether or not the keyboard is on; when the keyboard is connected over Bluetooth too, the app shows that connection. Windows reports the firmware version only over the cable; over the receiver or Bluetooth it reports the radio's own version.
+The receiver and Bluetooth share `0C45:FEFE`, so the app tells them apart by bus. The receiver shows up whether or not the keyboard is on; Keymotion asks the keyboard through it, and a sleeping keyboard answers again after a key press, with a re-check within about 30 seconds. When the keyboard is connected over Bluetooth too, the app shows that connection. Windows reports the firmware version only over the cable; over the receiver or Bluetooth it reports the radio's own version.
+
+## The 2.4 GHz receiver
+
+The receiver is a HID device of its own, driven by Windows' standard HID driver; Keymotion installs no driver. It uses interface MI_03, a vendor collection on usage page `FF60`, with 32-byte reports.
+
+A write is 33 bytes: report ID `00`, then 31 bytes of payload, then a checksum, the sum of the first 32 bytes modulo 256. The keyboard echoes bytes 1–3 of the report in about 10–25 ms.
+
+| Command | Bytes | What it does |
+|---|---|---|
+| Battery | `20 01` | Reads the battery level and connection state |
+| Lighting | `05 10` | Stores the lighting effect; mode `0x80` selects the per-key colors |
+| Single key | `03 04` (base) or `0D 04` (Fn), then the LED index and a 4-byte entry | Changes one key on that layer |
+| Whole layer | `10` (base) or `12` (Fn) | Writes the layer as 21 pages of 28 bytes; the last page is `0x10` bytes |
+| Per-key table | `14` | Writes the per-key table as 21 pages |
+| Macros | `09 SIZE PAGE` | Uploads the macro set |
+| Keyboard settings | `07 10` | Writes sleep, key response, the Fn key mode and the shortcut locks |
+| Clock | `0C 10` | Sets the keyboard's clock |
+| Music | `0B 1C` | Live music lighting, in RAM only |
+
+Every command except music is stored on the keyboard. Reset commands are never sent.
 
 ## USB interfaces
 
@@ -199,6 +219,7 @@ If a page fails, the app closes the session with `04 02`. The GIF page then stay
 ## Battery and charging
 
 - **USB:** the keyboard reports no battery level over the cable. Its descriptors declare no battery usage, and it sends nothing on its own. The firmware lights Fn red while it charges and turns it off when the battery is full; the app reads that through `04 F5` and shows the charging state.
+- **2.4 GHz receiver:** command `20 01` returns the battery level and connection state.
 - **Bluetooth:** the standard GATT Battery Service is readable (94 % in the first test).
 
 Over Bluetooth the keyboard offers only standard HID reports (system control, boot keyboard with its LED output, mouse, NKRO keyboard, consumer control, Windows Dial for the knob, and Eject with the Apple Fn key) and the battery service. Its vendor GATT service is the radio chip's firmware-update channel.
@@ -229,7 +250,7 @@ In the "04 xx" family these are refused in the code, whatever the caller asks fo
 | Feature reads on the screen channel, and screen pages sent as SET_REPORT | On related keyboards, a feature read locked the firmware until power was removed, and pages sent as SET_REPORT crashed it. Pages always go as output reports, and `kb-transport` refuses GET_FEATURE on `FF68`. |
 | `04 F0` after a screen upload | Other projects report that it restarts the animation and the upload doesn't stay. The upload is closed with `04 02` only. |
 | Uploads over 140 frames or 2,215 pages | On an AULA F108 Pro, an animation past its limit overwrote the keyboard's menu graphics for good. The largest upload measured here is 135 frames. |
-| Commands to the 2.4 GHz receiver | Nothing has been measured through it here. |
+| Reset commands over the 2.4 GHz receiver | They would reset the keyboard; Keymotion never sends them. |
 
 ## The "AA" family: firmware 769
 
