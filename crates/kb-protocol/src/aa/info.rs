@@ -6,10 +6,12 @@
 //! (`40 00 | 00 0C | 45 0C | 39 80 | 01 03 | FF FF 01 00 33 00`, zeros
 //! after) with four bytes filled in on the fly: the work mode (16), the
 //! battery (17), the charge state (18) and the screen frame limit (22,
-//! always 146). There is no "waiting for an update" field: a keyboard
-//! goes into its updater only on the updater's own command, and byte 32
-//! ([`DeviceInfo::firmware_status`]) is just flash. It is logged, never
-//! acted on.
+//! always 146). Firmware 769 has no "waiting for an update" field: it goes
+//! into its updater only on the updater's own command, and its byte 32
+//! ([`DeviceInfo::firmware_status`]) is just flash, never acted on. On any
+//! other firmware AJAZZ's WebHID driver stops when that byte is 1 and
+//! offers an update (8802 notes §3.10), and the sanity gate keeps
+//! Keymotion from writing to it.
 
 use super::CodecError;
 
@@ -25,12 +27,25 @@ pub const NO_SCREEN: u8 = 255;
 pub const FIRMWARE_769_CABLE: [u8; 19] =
     [0x40, 0x00, 0x00, 0x0C, 0x45, 0x0C, 0x39, 0x80, 0x01, 0x03, 0xFF, 0xFF, 0x01, 0x00, 0x33, 0x00, 0x00, 0x64, 0x02];
 
+/// The AK980 PRO on firmware 769: its USB product id and version. The one
+/// firmware whose code was read (protocol notes §F), its macro memory
+/// included.
+pub const PID_769: u16 = 0x8039;
+pub const VERSION_769: u16 = 0x0301;
+
 /// Every field of the reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub rom_size: u8,
-    /// Bytes of macro memory the firmware reports (3072 on 769). The driver
-    /// keeps to the WebHID driver's 512 for this keyboard.
+    /// Byte 1: whether [`Self::macro_space_size`] holds. AJAZZ's WebHID
+    /// driver takes the reported size only when this is 1 (or its model
+    /// config says `isGetMaxMacroSpaceSize`), and 512 bytes of blocks
+    /// otherwise (`fX`, 8802 notes §3.7). 0 on firmware 769, whose macro
+    /// memory is known from its code all the same ([`super::macros::area`]).
+    pub macro_space_flag: u8,
+    /// Bytes of macro memory the firmware reports, the address table
+    /// included (3072 on 769); how much of it is written:
+    /// [`super::macros::area`].
     pub macro_space_size: u16,
     pub vid: u16,
     pub pid: u16,
@@ -48,7 +63,8 @@ pub struct DeviceInfo {
     pub charge_status: u8,
     pub current_profile: u8,
     pub axis_info: u16,
-    /// Most screen frames the firmware takes (0 = not reported).
+    /// Most screen frames the firmware takes (0 = not reported; what an
+    /// upload may hold: [`super::screen::frame_limit`]).
     pub tft_max_frames: u16,
     pub gif_max_frames: u16,
     pub led_max_frames: u16,
@@ -58,9 +74,11 @@ pub struct DeviceInfo {
     /// 1 = longer timeouts and FUNC_V2 entries (not this keyboard).
     pub frame_version: u8,
     pub lighting_version: u8,
-    /// The WebHID driver's "firmware status" (1 = waiting for an update).
-    /// Firmware 769 has no such field: this is a byte of its fixed flash
-    /// block (0). Shown in reports, never acted on.
+    /// The WebHID driver's "firmware status" (1 = waiting for an update:
+    /// that driver stops and offers one, 8802 notes §3.10). Firmware 769
+    /// has no such field: this is a byte of its fixed flash block (0),
+    /// shown in reports, never acted on. On any other firmware a value
+    /// other than 0 closes the sanity gate.
     pub firmware_status: u8,
     pub max_profile: u8,
     /// 0 = RGB565 little-endian.
@@ -76,6 +94,7 @@ impl DeviceInfo {
         let u16_at = |i: usize| u16::from_le_bytes([d[i], d[i + 1]]);
         Ok(Self {
             rom_size: d[0],
+            macro_space_flag: d[1],
             macro_space_size: u16_at(2),
             vid: u16_at(4),
             pid: u16_at(6),
@@ -104,6 +123,12 @@ impl DeviceInfo {
     pub fn has_screen(&self) -> bool {
         self.tft_direction != NO_SCREEN
     }
+
+    /// Whether this is the AK980 PRO on firmware 769 ([`PID_769`],
+    /// [`VERSION_769`]).
+    pub fn is_firmware_769(&self) -> bool {
+        (self.pid, self.version) == (PID_769, VERSION_769)
+    }
 }
 
 #[cfg(test)]
@@ -116,9 +141,11 @@ mod tests {
         d[..FIRMWARE_769_CABLE.len()].copy_from_slice(&FIRMWARE_769_CABLE);
         let i = DeviceInfo::parse(&d).unwrap();
         assert_eq!(i.rom_size, 0x40);
-        assert_eq!(i.macro_space_size, 3072);
+        // 3072 bytes of macro memory, and byte 1 does not vouch for them.
+        assert_eq!((i.macro_space_flag, i.macro_space_size), (0, 3072));
         assert_eq!((i.vid, i.pid), (0x0C45, 0x8039));
         assert_eq!(i.version, 0x0301, "769, the USB bcdDevice");
+        assert!(i.is_firmware_769());
         assert_eq!((i.sensor, i.manufacturer, i.product), (0xFFFF, 1, 0x33));
         assert_eq!((i.work_mode, i.battery_level, i.charge_status), (0, 100, 2));
         assert_eq!((i.tft_max_frames, i.firmware_status), (0, 0));
@@ -136,6 +163,7 @@ mod tests {
         ]);
         let i = DeviceInfo::parse(&d).unwrap();
         assert_eq!((i.version, i.tft_max_frames, i.firmware_status), (0x0302, FRAME_LIMIT_769, 0));
+        assert!(!i.is_firmware_769(), "a patched 769 is not the firmware that was read");
         // Byte 12 is always 1 (the manufacturer's low byte): not a status.
         assert_eq!(i.manufacturer, 1);
     }
@@ -144,7 +172,7 @@ mod tests {
     fn every_field_has_its_offset() {
         let d: Vec<u8> = (0..LEN as u8).collect();
         let i = DeviceInfo::parse(&d).unwrap();
-        assert_eq!((i.rom_size, i.macro_space_size, i.vid, i.pid), (0, 0x0302, 0x0504, 0x0706));
+        assert_eq!((i.rom_size, i.macro_space_flag, i.macro_space_size, i.vid, i.pid), (0, 1, 0x0302, 0x0504, 0x0706));
         assert_eq!((i.version, i.sensor, i.manufacturer, i.product), (0x0908, 0x0B0A, 0x0D0C, 0x0F0E));
         assert_eq!((i.work_mode, i.battery_level, i.charge_status, i.current_profile), (16, 17, 18, 19));
         assert_eq!(

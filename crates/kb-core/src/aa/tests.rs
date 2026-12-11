@@ -102,6 +102,40 @@ fn the_firmware_status_byte_is_only_noted() {
 }
 
 #[test]
+fn an_untried_firmware_waiting_for_an_update_is_not_written() {
+    // On any firmware but 769, byte 32 is AJAZZ's "firmware status": 1
+    // makes AJAZZ's driver stop and offer an update. The gate closes.
+    let usb = UsbIdentity { pid: 0x8802, release: 0x0129 };
+    let sim = Sim::ak980();
+    {
+        let mut s = sim.state();
+        s.info[6..8].copy_from_slice(&usb.pid.to_le_bytes());
+        s.info[8..10].copy_from_slice(&usb.release.to_le_bytes());
+        s.info[32] = 1;
+    }
+    let mut k = AaKeyboard::new(sim.command(), layout(), usb);
+    k.set_settle(Duration::ZERO);
+    let snap = k.read_all().unwrap();
+    assert!(!k.is_sane());
+    let why = k.sanity_reasons();
+    assert!(why.len() == 1 && why[0].contains("waiting for a firmware update"), "{why:?}");
+    assert!(why[0].contains("byte 32 is 1"), "{why:?}");
+    assert_eq!(check_reasons(&snap, usb), [SanityReason::FirmwareStatus { status: 1 }]);
+    assert_eq!(check_reasons(&snap, usb)[0].kind(), "firmware-status");
+    let n = writes(&sim);
+    assert!(matches!(k.apply_effect(&red_breath()), Err(AaError::NotSane(_))));
+    assert!(matches!(k.write_per_key([(ENTER, [1, 2, 3])]), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+    // Any other value too; 0 opens the gate again.
+    sim.state().info[32] = 2;
+    k.read_all().unwrap();
+    assert!(!k.is_sane());
+    sim.state().info[32] = 0;
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+}
+
+#[test]
 fn no_read_goes_out_before_the_device_information() {
     // A single read on a fresh driver asks the device information first.
     let sim = Sim::ak980();
@@ -277,7 +311,7 @@ fn the_sanity_gate() {
     fails(&info(4, 0x46), usb, "vendor id");
     fails(&|s| s.info.0[17] = 99, usb, "does not match");
     fails(&|s| s.keymap.0[4 * 20] = 0x04, usb, "unknown entry page 0x04");
-    fails(&|s| s.default_fn.0[4 * 7] = 0x0E, usb, "factory Fn layer slot 7");
+    fails(&|s| s.default_fn.0[4 * 7] = 0x11, usb, "factory Fn layer slot 7: unknown entry page 0x11");
     fails(&|s| s.effect.0[0] = 30, usb, "effect mode");
     fails(&|s| s.effect.0[9] = 7, usb, "brightness 7");
     fails(&|s| s.effect.0[10] = 7, usb, "speed 7");
@@ -732,8 +766,9 @@ fn a_page_start_chunk_that_times_out_is_sent_again_at_once_and_the_page_survives
 #[test]
 fn no_key_of_the_layout_sits_on_a_dead_per_key_slot() {
     // Firmware 769 maps 29 per-key slots to no key (LED 20, which nothing
-    // else lights; slot 127 is the last to set it). Those slots are written
-    // black: that must darken no key of the model.
+    // else lights; slot 127 is the last to set it). Those slots keep the
+    // colour bytes read there (black on a flashed board): that must darken
+    // no key of the model.
     const DEAD: [u8; 29] = [
         13, 14, 15, 84, 86, 96, 99, 100, 101, 102, 103, 107, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
         122, 123, 124, 125, 126, 127,
@@ -755,21 +790,24 @@ fn no_key_of_the_layout_sits_on_a_dead_per_key_slot() {
 #[test]
 fn per_key_colours_land_on_their_aa_slots() {
     let sim = Sim::ak980();
-    // Slots that are no key of the layout (99, the knob's 13) and the old
-    // `AA 55` tail: the whole table is written, those black with their
-    // index in front.
+    // Slots that are no key of the layout (99, the knob's 13) and an
+    // `AA 55` tail like the NUT87's: the whole table is written, those
+    // with their index in front and the colour bytes read there.
     perkey::set(&mut sim.state().per_key, 99, [9, 9, 9]);
     perkey::set(&mut sim.state().per_key, 13, [7, 7, 7]);
     sim.state().per_key[510..].copy_from_slice(&[0xAA, 0x55]);
+    // Keys that held colours before take the ones given (black if none).
+    perkey::set(&mut sim.state().per_key, 34, [5, 5, 5]);
     let mut k = ready(&sim);
     k.write_per_key([(ENTER, [0xFF, 0, 0]), (ESC, [0, 0xFF, 0])]).unwrap();
     let s = sim.state();
     assert_eq!(&s.per_key[76 * 4..76 * 4 + 4], &[76, 0xFF, 0, 0], "Enter is slot 76 ...");
     assert_eq!(&s.per_key[85 * 4..85 * 4 + 4], &[85, 0, 0, 0], "... never 85 (Fn)");
     assert_eq!(&s.per_key[..4], &[0, 0, 0xFF, 0], "Esc is slot 0");
-    assert_eq!(&s.per_key[99 * 4..99 * 4 + 4], &[99, 0, 0, 0]);
-    assert_eq!(&s.per_key[13 * 4..13 * 4 + 4], &[13, 0, 0, 0]);
-    assert_eq!(&s.per_key[504..], &[126, 0, 0, 0, 127, 0, 0, 0], "slots 126–127 like any other");
+    assert_eq!(&s.per_key[34 * 4..34 * 4 + 4], &[34, 0, 0, 0], "W, not given: black");
+    assert_eq!(&s.per_key[99 * 4..99 * 4 + 4], &[99, 9, 9, 9]);
+    assert_eq!(&s.per_key[13 * 4..13 * 4 + 4], &[13, 7, 7, 7]);
+    assert_eq!(&s.per_key[504..], &[126, 0, 0, 0, 127, 0, 0xAA, 0x55], "bytes 510–511 survive");
     assert!(perkey::is_well_formed(&s.per_key));
     let writes = s.sent(cmd::SET_PER_KEY);
     assert_eq!(writes.len(), 10);
@@ -816,6 +854,43 @@ fn unchanged_tables_are_not_written() {
     assert_eq!(sim.state().per_key, perkey::blank());
     k.write_per_key([]).unwrap();
     assert_eq!(sim.state().sent(cmd::SET_PER_KEY).len(), 10);
+}
+
+#[test]
+fn slots_without_a_key_keep_what_the_keyboard_holds() {
+    // Another tool left a colour on slot 120 (no key) and `AA 55` in the
+    // last two bytes; a write that stopped part-way left slot 111 erased.
+    let sim = Sim::ak980();
+    {
+        let mut s = sim.state();
+        s.per_key = perkey::blank().to_vec();
+        perkey::set(&mut s.per_key, 120, [0x12, 0x34, 0x56]);
+        s.per_key[508..].copy_from_slice(&[127, 0, 0xAA, 0x55]);
+        s.per_key[111 * 4..111 * 4 + 4].copy_from_slice(&[0xFF; 4]);
+    }
+    let mut k = ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    k.write_per_key([(ENTER, [0xFF, 0, 0])]).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(perkey::shown(&s.per_key, ENTER_AA), [0xFF, 0, 0]);
+        assert_eq!(&s.per_key[120 * 4..120 * 4 + 4], &[120, 0x12, 0x34, 0x56]);
+        assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55]);
+        assert_eq!(&s.per_key[111 * 4..111 * 4 + 4], &[111, 0, 0, 0], "erased flash holds nothing: black");
+    }
+    // The same colours again: the keyboard holds that table, nothing sent.
+    let n = sim.state().sent(cmd::SET_PER_KEY).len();
+    k.write_per_key([(ENTER, [0xFF, 0, 0])]).unwrap();
+    assert_eq!(sim.state().sent(cmd::SET_PER_KEY).len(), n);
+    // A restore puts the keys' colours back and keeps the rest too.
+    let r = k.restore(&backup, None).unwrap();
+    assert_eq!(r.written, ["per-key table"]);
+    let s = sim.state();
+    assert_eq!(perkey::shown(&s.per_key, ENTER_AA), [0, 0, 0]);
+    assert_eq!(&s.per_key[120 * 4..120 * 4 + 4], &[120, 0x12, 0x34, 0x56]);
+    assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55]);
+    drop(s);
+    assert!(k.restore(&backup, None).unwrap().written.is_empty(), "nothing left to restore");
 }
 
 #[test]
@@ -947,6 +1022,132 @@ fn a_keymap_the_keyboard_did_not_keep_is_an_error() {
     assert!(after[last_write..].contains(&cmd::DEVICE_INFO), "{after:02X?}");
     // The next write waits the settle time again.
     assert!(k.settling().is_some_and(|d| d > Duration::from_secs(50)));
+}
+
+/// The 512-byte table the keyboard was last sent with write `c`, as sent
+/// (before the firmware fills anything in).
+fn written_table(sim: &Sim, c: u8) -> Vec<u8> {
+    let mut t = vec![0u8; keymap::LEN];
+    for p in sim.state().sent(c) {
+        let (len, addr) = (usize::from(p[3]), usize::from(u16::from_le_bytes([p[4], p[5]])));
+        t[addr..addr + len].copy_from_slice(&p[9..9 + len]);
+    }
+    t
+}
+
+#[test]
+fn an_untried_firmware_gets_the_factory_entry_itself_on_the_base_layer() {
+    // That `00 00 00 00` comes back as the factory entry was seen on 769
+    // and the MK87 only. On another firmware the base layer gets the
+    // model's own usage written out: A is `02 00 04 00`.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [2, 0, 4, 0]);
+    assert_eq!(slot(&sim.state().keymap, 49), [2, 0, 4, 0]);
+    // Its own factory entry already: nothing to write.
+    let n = sim.state().sent(cmd::SET_KEYMAP).len();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(sim.state().sent(cmd::SET_KEYMAP).len(), n);
+    // Erased flash a stopped write left: the key's usage written out; the
+    // Fn key and the knob (no usage of their own in the model) keep the
+    // zeros the firmware fills in.
+    {
+        let mut s = sim.state();
+        for erased in [49u8, FN_AA, 13] {
+            keymap::set_entry(&mut s.keymap, erased, keymap::ERASED);
+        }
+    }
+    k.read_all().unwrap();
+    k.apply_keymap(Layer::Base, [(ENTER, KeyAction::key(0x05))]).unwrap();
+    let w = written_table(&sim, cmd::SET_KEYMAP);
+    assert_eq!((slot(&w, 49), slot(&w, FN_AA), slot(&w, 13)), ([2, 0, 4, 0], [0; 4], [0; 4]));
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    // A restore whose backup holds `00 00 00 00` for a key: written out too.
+    let mut backup = k.snapshot().unwrap().clone();
+    keymap::set_entry(&mut backup.keymap.0, 49, [0; 4]);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x06))]).unwrap();
+    k.restore(&backup, None).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [2, 0, 4, 0]);
+    // The Fn layer keeps `00 00 00 00` (its factory entries are the
+    // keyboard's own).
+    k.apply_keymap(Layer::Fn, [(W, KeyAction::Consumer(0xE9))]).unwrap();
+    k.apply_keymap(Layer::Fn, [(W, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_FN_KEYMAP), 34), [0; 4]);
+
+    // Firmware 769 as before: `00 00 00 00`, filled in by the firmware.
+    let sim = Sim::ak980();
+    let mut k = ready(&sim);
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::Default)]).unwrap();
+    assert_eq!(slot(&written_table(&sim, cmd::SET_KEYMAP), 49), [0; 4]);
+    assert_eq!(slot(&sim.state().keymap, 49), [2, 0, 4, 0]);
+}
+
+#[test]
+fn advanced_keys_set_up_in_ajazz_software_stay_and_block_nothing() {
+    // SOCD on W and S, MT on A, TGL on D (the V2 PRO's advanced keys, 8802
+    // notes §3.8), MT in the Fn layer, and every other advanced page on
+    // slots without a key, in the factory Fn layer too.
+    const S: u8 = 57;
+    let sim = Sim::ak980();
+    let set = [
+        (34u8, [page::SOCD, 50, 0, 0]),
+        (50, [page::SOCD, 34, 0, 0]),
+        (49, [page::MT, 1, 4, 0]),
+        (51, [page::TGL, 3, 0, 0]),
+    ];
+    let fn_mt = [page::MT, 2, 5, 0];
+    {
+        let mut s = sim.state();
+        for (aa, e) in set {
+            keymap::set_entry(&mut s.keymap, aa, e);
+        }
+        keymap::set_entry(&mut s.fn_keymap, 49, fn_mt);
+        for (i, &p) in keymap::ADVANCED.iter().enumerate() {
+            keymap::set_entry(&mut s.keymap, 112 + i as u8, [p, 1, 0, 0]);
+            keymap::set_entry(&mut s.fn_keymap, 112 + i as u8, [p, 2, 0, 0]);
+            keymap::set_entry(&mut s.default_fn, 112 + i as u8, [p, 2, 0, 0]);
+        }
+    }
+    // The gate passes (it refused every write before).
+    let mut k = ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    // They read as entries the app can neither show nor write.
+    let base = k.read_keymap(Layer::Base).unwrap();
+    for (led, aa) in [(W, 34u8), (A, 49), (S, 50)] {
+        let e = keymap::entry(&sim.state().keymap, aa);
+        assert_eq!(base.iter().find(|(l, _)| *l == led).unwrap().1, keymap::Binding::Raw(e));
+    }
+    // Writes to other keys, in both layers, keep them as they were.
+    k.apply_keymap(Layer::Base, [(ENTER, KeyAction::key(0x05))]).unwrap();
+    k.apply_keymap(Layer::Fn, [(ENTER, KeyAction::Consumer(0xE9))]).unwrap();
+    k.apply_per_key([(W, [0xFF, 0, 0])], 5).unwrap();
+    k.write_macros(&[a_macro()]).unwrap();
+    {
+        let s = sim.state();
+        for (aa, e) in set {
+            assert_eq!(slot(&s.keymap, aa), e, "slot {aa}");
+        }
+        assert_eq!(slot(&s.fn_keymap, 49), fn_mt);
+        assert_eq!(slot(&s.keymap, ENTER_AA), [2, 0, 5, 0]);
+    }
+    // None is moved, changed or brought onto another key.
+    let fresh = sim.state().keymap.clone();
+    for e in [set[0].1, fn_mt] {
+        let mut t = fresh.clone();
+        keymap::set_entry(&mut t, ENTER_AA, e);
+        assert!(matches!(
+            guard::guard_keymap(&fresh, &t, None),
+            Err(Blocked::NewEntry { slot: ENTER_AA, page }) if page == e[0]
+        ));
+    }
+    // A backup of the board passes the gate, and restores.
+    assert_eq!(check_sanity(&backup, Sim::usb()), Ok(()));
+    let r = k.restore(&backup, None).unwrap();
+    assert!(r.kept.is_empty(), "{:?}", r.kept);
+    let s = sim.state();
+    assert_eq!((&s.keymap, &s.fn_keymap), (&backup.keymap.0, &backup.fn_keymap.0));
 }
 
 // ------------------------------------------------------------------ macros
@@ -1124,6 +1325,152 @@ fn macro_capacity_edges() {
     k.write_macros(&[]).unwrap();
     assert!(sim.state().macros[..400].iter().all(|&b| b == 0));
     assert_eq!(sim.state().packets.len(), n + 8 + 8, "8 table chunks written, 8 read back");
+}
+
+/// The simulated keyboard answering as another "AA" board, `pid` on
+/// `version`, byte 1 of its device information `flag` (769's 3072 bytes of
+/// macro memory reported), and a driver for it past the gate.
+fn other_board(pid: u16, version: u16, flag: u8) -> (Sim, AaKeyboard<SimPort>) {
+    let sim = Sim::ak980();
+    {
+        let mut s = sim.state();
+        s.info[1] = flag;
+        s.info[6..8].copy_from_slice(&pid.to_le_bytes());
+        s.info[8..10].copy_from_slice(&version.to_le_bytes());
+    }
+    let mut k = AaKeyboard::new(sim.command(), layout(), UsbIdentity { pid, release: version });
+    k.set_settle(Duration::ZERO);
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    (sim, k)
+}
+
+/// Where each `25` write chunk sent so far ends.
+fn macro_write_ends(sim: &Sim) -> Vec<usize> {
+    sim.state()
+        .sent(cmd::SET_MACROS)
+        .iter()
+        .map(|w| usize::from(u16::from_le_bytes([w[4], w[5]])) + usize::from(w[3]))
+        .collect()
+}
+
+#[test]
+fn another_board_gets_more_than_912_bytes_of_macros_only_when_it_vouches_for_them() {
+    let step = MacroStep::new(StepKind::KeyDown, 0x04, 10);
+    // The AK980 V2 PRO (8802, 1.29) reporting 3072 bytes with byte 1 = 0:
+    // AJAZZ's WebHID driver writes 512 bytes of blocks there, so does this
+    // one (the app's macro page counts the same 512).
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    assert_eq!(k.macro_capacity(), 512);
+    let n = sim.state().packets.len();
+    assert!(matches!(k.write_macros(&[vec![step; 128]]), Err(AaError::TooLarge { limit: 512, .. })));
+    assert_eq!(sim.state().packets.len(), n, "nothing sent");
+    k.write_macros(&[vec![step; 127]]).unwrap();
+    assert_eq!(macro_write_ends(&sim).iter().max(), Some(&912));
+    // A block past 912 (left by a tool that took the 3072 bytes at their
+    // word) is past this keyboard's macro memory: not read, and a reason
+    // not to write, or the first macro save would wipe it.
+    {
+        let mut s = sim.state();
+        s.macros[4..8].copy_from_slice(&1000u32.to_le_bytes());
+        s.macros[1000..1008].copy_from_slice(&[2, 0, 0, 0, 10, 0, 4, 0xB0]);
+    }
+    let snap = k.read_all().unwrap();
+    assert!(!k.is_sane());
+    assert!(k.sanity_reasons().iter().any(|r| r.contains("macro slot 1 at address 1000")), "{:?}", k.sanity_reasons());
+    assert!(snap.macro_blocks.iter().all(|b| b.slot != 1), "not read");
+    let reads: Vec<u16> = sim.state().sent(cmd::MACROS).iter().map(|p| u16::from_le_bytes([p[4], p[5]])).collect();
+    assert!(reads.iter().all(|&a| a < 912), "{reads:?}");
+    // Byte 1 = 1: the 3072 bytes reported, as AJAZZ's driver has it.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 1);
+    assert_eq!(k.macro_capacity(), 2672);
+    k.write_macros(&[vec![step; 300], vec![step; 300]]).unwrap();
+    assert!(macro_write_ends(&sim).iter().any(|&e| e > 2048));
+    assert!(k.read_macros().unwrap()[1].len() == 300 && k.is_sane());
+    // Firmware 769 keeps its 2672 with byte 1 = 0 (it says 0); a patched
+    // 769 (3.02, the #154 tester's) is not the firmware that was read.
+    assert_eq!(other_board(0x8039, 0x0301, 0).1.macro_capacity(), 2672);
+    assert_eq!(other_board(0x8039, 0x0302, 0).1.macro_capacity(), 512);
+    assert_eq!(other_board(0x8039, 0x0302, 1).1.macro_capacity(), 2672);
+    // A smaller size it vouches for counts too.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 1);
+    sim.state().info[2..4].copy_from_slice(&600u16.to_le_bytes());
+    k.read_all().unwrap();
+    assert_eq!(k.macro_capacity(), 200);
+    assert!(matches!(k.write_macros(&[vec![step; 50]]), Err(AaError::TooLarge { limit: 200, .. })));
+    k.write_macros(&[vec![step; 49]]).unwrap();
+    assert_eq!(macro_write_ends(&sim).iter().max(), Some(&600));
+}
+
+#[test]
+fn the_macro_memory_is_the_one_the_gate_saw() {
+    // The full read found a keyboard that does not vouch for its 3072
+    // bytes; a later poll of the device information says it does. The
+    // gate checked the stored macros against 912 bytes: writes keep to
+    // them until the next full read.
+    let step = MacroStep::new(StepKind::KeyDown, 0x04, 10);
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    sim.state().info[1] = 1;
+    assert_eq!(k.device_info().unwrap().macro_space_flag, 1);
+    assert_eq!(k.macro_capacity(), 512);
+    assert!(matches!(k.write_macros(&[vec![step; 200]]), Err(AaError::TooLarge { limit: 512, .. })));
+    k.read_all().unwrap();
+    assert_eq!(k.macro_capacity(), 2672, "the next full read");
+    // And the other way round: vouched for at the full read, not later.
+    sim.state().info[1] = 0;
+    k.device_info().unwrap();
+    assert_eq!(k.macro_capacity(), 2672);
+    k.write_macros(&[vec![step; 200]]).unwrap();
+    assert!(k.is_sane());
+}
+
+#[test]
+fn a_macro_image_past_the_macro_memory_is_never_sent() {
+    // Belt and braces: the encoder keeps to the capacity already; an image
+    // that does not is refused before anything goes out.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    let entry = AaMacroEntry { delay_ms: 10, code: 4, flag: macros::flag::KEY_DOWN };
+    let img = macros::encode(&[vec![entry; 200]], 2672).unwrap();
+    assert_eq!(img.bytes().len(), 1204);
+    let r = k.put_macros(&img);
+    assert!(matches!(r, Err(AaError::Invalid(CodecError::Range { value: 1204, max: 912, .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_MACROS).is_empty());
+    assert!(k.is_sane());
+}
+
+#[test]
+fn a_forbidden_sequence_in_a_later_chunk_stops_the_write_before_the_first() {
+    // A macro made in another program, kept byte for byte: two entries
+    // that read as the chip type 2 ISP sequence, in chunk 8 of the image.
+    // Before, chunks 0–7 went out (the first erases the table's page) and
+    // the write stopped half-way.
+    let isp = [0xAA, 0x42, 0x89, 0x5A, 0xFF, 0x75, 0x62, 0xCC];
+    let sim = Sim::ak980();
+    let mut k = ready(&sim);
+    let before = sim.state().macros.clone();
+    let foreign = vec![
+        AaMacroEntry::from_bytes([isp[0], isp[1], isp[2], isp[3]]),
+        AaMacroEntry::from_bytes([isp[4], isp[5], isp[6], isp[7]]),
+    ];
+    let r = k.write_macro_entries(&[foreign]);
+    assert!(matches!(r, Err(AaError::Blocked(Blocked::Forbidden { .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_MACROS).is_empty(), "not even the first chunk");
+    assert_eq!(sim.state().macros, before);
+    assert!(k.is_sane(), "nothing was written: the gate stays open");
+
+    // Two firmware functions side by side in the keymap (slots no key
+    // reaches, in chunk 8), kept as read: a change elsewhere is refused
+    // whole, nothing sent.
+    let sim = Sim::ak980();
+    keymap::set_entry(&mut sim.state().keymap, 120, [isp[0], isp[1], isp[2], isp[3]]);
+    keymap::set_entry(&mut sim.state().keymap, 121, [isp[4], isp[5], isp[6], isp[7]]);
+    let mut k = ready(&sim);
+    let before = sim.state().keymap.clone();
+    let r = k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]);
+    assert!(matches!(r, Err(AaError::Blocked(Blocked::Forbidden { .. }))), "{r:?}");
+    assert!(sim.state().sent(cmd::SET_KEYMAP).is_empty());
+    assert_eq!(sim.state().keymap, before);
+    assert!(k.is_sane());
 }
 
 // ------------------------------------------------------------------ clock
@@ -1588,6 +1935,23 @@ fn screen_limits() {
     let mut k = ready(&sim);
     let r = k.upload_screen(&mut sim.display(), &still, |_, _| {}, &AtomicBool::new(false));
     assert!(matches!(r, Err(AaError::Unsupported(_))));
+
+    // An untried firmware that reports no frame limit: a still picture
+    // only, never an animation past a limit nobody knows.
+    let (sim, mut k) = other_board(0x8802, 0x0129, 0);
+    sim.state().tft_frames = 0;
+    assert_eq!(k.device_info().unwrap().tft_max_frames, 0);
+    let two = ScreenAnimation::new(vec![(Frame::filled(0), 50); 2]).unwrap();
+    let r = k.upload_screen(&mut sim.display(), &two, |_, _| {}, &AtomicBool::new(false));
+    assert!(matches!(r, Err(AaError::Invalid(CodecError::Range { max: 1, .. }))), "{r:?}");
+    assert!(sim.state().screen.is_empty(), "nothing sent");
+    k.upload_screen(&mut sim.display(), &still, |_, _| {}, &AtomicBool::new(false)).unwrap();
+    // Firmware 769 without one keeps the 140 it always had.
+    let sim = Sim::ak980();
+    sim.state().tft_frames = 0;
+    let mut k = ready(&sim);
+    let thirty = ScreenAnimation::new(vec![(Frame::filled(0), 50); 30]).unwrap();
+    k.upload_screen(&mut sim.display(), &thirty, |_, _| {}, &AtomicBool::new(false)).unwrap();
 }
 
 // ------------------------------------------------------------------ backup
@@ -1971,4 +2335,239 @@ fn the_simulator_catches_a_screen_packet_sent_too_early() {
         w[1..].copy_from_slice(&screen::packet(&blob, i, 16));
         let _ = port.write(&w);
     }
+}
+
+// ------------------------------------------------------------------ the AK980 V2 PRO
+
+/// The AK980 V2 PRO's layout, from its own model file.
+fn v2_pro_layout() -> AaLayout {
+    AaLayout::from_model(Sim::v2_pro_model()).unwrap()
+}
+
+/// A driver on the simulated AK980 V2 PRO, with its USB ids, that passed
+/// the sanity gate.
+fn v2_pro_ready(sim: &Sim) -> AaKeyboard<SimPort> {
+    let mut k = AaKeyboard::new(sim.command(), v2_pro_layout(), Sim::v2_pro_usb());
+    k.set_settle(Duration::ZERO);
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    k
+}
+
+#[test]
+fn the_v2_pro_reads_like_the_ak980_pro_with_its_own_ids() {
+    // The same keys on the same slots: every LED here means what it means
+    // on the AK980 PRO.
+    assert_eq!(v2_pro_layout().keys(), layout().keys());
+    assert_eq!(v2_pro_layout().fn_slot(), Some(FN_AA));
+    let sim = Sim::ak980_v2_pro();
+    let mut k = AaKeyboard::new(sim.command(), v2_pro_layout(), Sim::v2_pro_usb());
+    k.set_settle(Duration::ZERO);
+    let i = k.device_info().unwrap();
+    assert_eq!((i.vid, i.pid, i.version, i.product), (0x0C45, 0x8802, 0x0129, super::sim::V2_PRO_PRODUCT));
+    let snap = k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!((snap.device.pid, snap.device.version, snap.device.product), (0x8802, 0x0129, 14));
+    // The macro memory it reports, and byte 1, which says whether to trust
+    // it, kept as read.
+    assert_eq!((snap.device.macro_space_size, snap.info.0[1]), (3072, 0));
+    // The reads the WebHID driver makes on connect, and nothing else.
+    let cmds: std::collections::BTreeSet<u8> = sim.state().packets.iter().map(|p| p[2]).collect();
+    assert_eq!(cmds.into_iter().collect::<Vec<_>>(), [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x1C]);
+    assert_eq!(writes(&sim), 0);
+    assert_eq!(check_sanity(&snap, Sim::v2_pro_usb()), Ok(()));
+    // Under firmware 769's ids it would not be this keyboard: the gate
+    // stays closed.
+    let why: Vec<String> = check_reasons(&snap, Sim::usb()).iter().map(ToString::to_string).collect();
+    assert!(why.iter().any(|r| r == "product id 8802, but the USB device is 8039"), "{why:?}");
+    assert!(why.iter().any(|r| r == "firmware version 0129, but the USB device reports 0301"), "{why:?}");
+}
+
+#[test]
+fn the_v2_pro_takes_the_ak980_pros_writes_on_the_same_paths() {
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+
+    // An effect.
+    k.apply_effect(&red_breath()).unwrap();
+    assert_eq!(sim.state().effect, [7, 0xFF, 0x20, 0x00, 0xFF, 0, 0, 0, 0, 4, 1, 1, 0, 0, 0xAA, 0x55]);
+    assert_eq!(k.effect_settings().unwrap(), (EffectSettings { speed: 1, ..red_breath() }, true));
+
+    // Per-key colours, by LED, on the slots AJAZZ's V2 PRO key list gives.
+    k.apply_per_key([(ENTER, [0xFF, 0, 0]), (ESC, [0, 0xFF, 0]), (W, [0, 0, 0xFF])], 3).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0xFF, 0, 0]);
+        assert_eq!(perkey::get(&s.per_key, 0), [0, 0xFF, 0], "Esc");
+        assert_eq!(perkey::get(&s.per_key, 34), [0, 0, 0xFF], "W");
+        assert_eq!((s.effect[0], s.effect[9]), (effect::MODE_PER_KEY, 3));
+    }
+    let shown = k.read_per_key().unwrap();
+    assert_eq!(shown.iter().find(|(l, _)| *l == ENTER).unwrap().1, [0xFF, 0, 0]);
+
+    // A keymap change: A sends B, no other slot moves.
+    let before = sim.state().keymap.clone();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    let after = sim.state().keymap.clone();
+    assert_eq!(slot(&after, 49), [0x02, 0x00, 0x05, 0x00], "A is slot 49");
+    for s in (0..128u8).filter(|&s| s != 49) {
+        assert_eq!(slot(&after, s), slot(&before, s), "slot {s}");
+    }
+    let map = k.read_keymap(Layer::Base).unwrap();
+    assert_eq!(map.iter().find(|(l, _)| *l == A).unwrap().1, Binding::Action(KeyAction::key(0x05)));
+
+    // A macro.
+    k.write_macros(&[a_macro()]).unwrap();
+    assert_eq!(&sim.state().macros[..4], &[0x90, 0x01, 0x00, 0x00], "pointer 400");
+    let back = k.read_macros().unwrap();
+    assert_eq!(macros::to_steps(&back[0]).unwrap(), a_macro());
+
+    // The clock, a live frame and a still image.
+    k.set_clock(&clock_time()).unwrap();
+    assert_eq!(sim.state().clock.as_deref().map(<[u8]>::len), Some(24));
+    k.realtime_frame([(ENTER, [1, 2, 3])]).unwrap();
+    assert!(sim.state().frames.last().unwrap().0.chunks(4).any(|e| e == [ENTER_AA, 1, 2, 3]));
+    assert_eq!(upload(&sim, &mut k).unwrap().packets, 16);
+
+    // Every write read back as sent, and a full read agrees.
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    let snap = k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!(slot(&snap.keymap.0, 49), [0x02, 0x00, 0x05, 0x00]);
+    assert_eq!(snap.macro_blocks.len(), 1);
+    assert_eq!(snap.device.pid, 0x8802);
+}
+
+#[test]
+fn a_v2_pro_backup_restores_and_another_keyboards_is_refused() {
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    let original = sim.state().clone();
+    k.apply_keymap(Layer::Base, [(A, KeyAction::key(0x05))]).unwrap();
+    k.apply_effect(&red_breath()).unwrap();
+    k.write_per_key([(ENTER, [0xFF, 0, 0])]).unwrap();
+    k.write_macros(&[a_macro()]).unwrap();
+    k.restore(&backup, None).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(s.keymap, original.keymap);
+        assert_eq!(s.effect[..12], original.effect[..12]);
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0, 0, 0]);
+        assert_eq!(&s.macros[..400], &original.macros[..400]);
+    }
+    // An AK980 PRO's backup (firmware 769's ids) is not this keyboard's.
+    let ak980 = ready(&Sim::ak980()).snapshot().unwrap().clone();
+    let n = writes(&sim);
+    assert!(matches!(k.restore(&ak980, None), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+}
+
+// ------------------------------------------------------------------ the AK980 V2 PRO and the write safety rules
+
+/// Where each `25` write chunk sent to `sim` so far ends.
+fn v2_pro_macro_ends(sim: &Sim) -> Vec<usize> {
+    sim.state()
+        .sent(cmd::SET_MACROS)
+        .iter()
+        .map(|w| usize::from(u16::from_le_bytes([w[4], w[5]])) + usize::from(w[3]))
+        .collect()
+}
+
+#[test]
+fn the_v2_pro_keeps_to_912_bytes_of_macros_unless_it_vouches_for_more() {
+    let step = MacroStep::new(StepKind::KeyDown, 0x04, 10);
+    // As simulated: 3072 bytes reported, byte 1 = 0. AJAZZ's WebHID driver
+    // writes 512 bytes of blocks to this board, and so does this one.
+    let sim = Sim::ak980_v2_pro();
+    let mut k = v2_pro_ready(&sim);
+    let info = *k.info().unwrap();
+    assert_eq!((info.macro_space_flag, info.macro_space_size), (0, 3072));
+    assert_eq!((macros::area(&info), macros::capacity(&info), k.macro_capacity()), (912, 512, 512));
+    let n = sim.state().packets.len();
+    assert!(matches!(k.write_macros(&[vec![step; 128]]), Err(AaError::TooLarge { limit: 512, .. })));
+    assert_eq!(sim.state().packets.len(), n, "nothing sent");
+    k.write_macros(&[vec![step; 127]]).unwrap();
+    assert_eq!(v2_pro_macro_ends(&sim).iter().max(), Some(&912));
+    assert_eq!(k.read_macros().unwrap()[0].len(), 127);
+    // A block past 912, left by a tool that took the 3072 bytes at their
+    // word: past this keyboard's macro memory, so a reason not to write.
+    {
+        let mut s = sim.state();
+        s.macros[4..8].copy_from_slice(&1000u32.to_le_bytes());
+        s.macros[1000..1008].copy_from_slice(&[2, 0, 0, 0, 10, 0, 4, 0xB0]);
+    }
+    k.read_all().unwrap();
+    assert!(!k.is_sane());
+    let why = k.sanity_reasons();
+    assert!(why.iter().any(|r| r.contains("macro slot 1 at address 1000")), "{why:?}");
+    let n = writes(&sim);
+    assert!(matches!(k.apply_effect(&red_breath()), Err(AaError::NotSane(_))));
+    assert!(matches!(k.write_macros(&[a_macro()]), Err(AaError::NotSane(_))));
+    assert_eq!(writes(&sim), n, "nothing written");
+
+    // Byte 1 = 1: the board vouches for its 3072 bytes, as AJAZZ's driver
+    // has it, and the blocks may reach the third page.
+    let sim = Sim::ak980_v2_pro();
+    sim.state().info[1] = 1;
+    let mut k = v2_pro_ready(&sim);
+    assert_eq!(k.macro_capacity(), 2672);
+    k.write_macros(&[vec![step; 300], vec![step; 300]]).unwrap();
+    assert!(v2_pro_macro_ends(&sim).iter().any(|&e| e > 2048));
+    assert_eq!(k.read_macros().unwrap()[1].len(), 300);
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+}
+
+#[test]
+fn a_v2_pro_per_key_write_keeps_the_flag_in_its_last_bytes() {
+    // `AA 55` in bytes 510–511, as a 0x88xx sibling (the NUT87) keeps it;
+    // whether the V2 PRO does is not known.
+    let sim = Sim::ak980_v2_pro();
+    sim.state().per_key[508..].copy_from_slice(&[127, 0, 0xAA, 0x55]);
+    let mut k = v2_pro_ready(&sim);
+    let backup = k.snapshot().unwrap().clone();
+    k.apply_per_key([(ENTER, [0xFF, 0, 0]), (ESC, [0, 0xFF, 0])], 5).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0xFF, 0, 0]);
+        assert_eq!(perkey::get(&s.per_key, 0), [0, 0xFF, 0]);
+        assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55], "bytes 510–511 survive");
+        assert!(perkey::is_well_formed(&s.per_key));
+    }
+    // And a restore of the backup keeps them too.
+    k.restore(&backup, None).unwrap();
+    let s = sim.state();
+    assert_eq!(perkey::get(&s.per_key, ENTER_AA), [0, 0, 0]);
+    assert_eq!(&s.per_key[508..], &[127, 0, 0xAA, 0x55]);
+}
+
+#[test]
+fn an_advanced_key_on_the_v2_pro_blocks_nothing_and_stays() {
+    // MT on A and SOCD on W, set up in AJAZZ's software (the V2 PRO's
+    // advanced keys, 8802 notes §3.8).
+    let mt = [page::MT, 1, 4, 0];
+    let socd = [page::SOCD, 50, 0, 0];
+    let sim = Sim::ak980_v2_pro();
+    {
+        let mut s = sim.state();
+        keymap::set_entry(&mut s.keymap, 49, mt);
+        keymap::set_entry(&mut s.keymap, 34, socd);
+    }
+    // The gate passes (it refused every write before).
+    let mut k = v2_pro_ready(&sim);
+    let base = k.read_keymap(Layer::Base).unwrap();
+    assert_eq!(base.iter().find(|(l, _)| *l == A).unwrap().1, Binding::Raw(mt));
+    // A keymap write to another key keeps both where they are.
+    k.apply_keymap(Layer::Base, [(ENTER, KeyAction::key(0x05))]).unwrap();
+    {
+        let s = sim.state();
+        assert_eq!(slot(&s.keymap, ENTER_AA), [0x02, 0x00, 0x05, 0x00]);
+        assert_eq!((slot(&s.keymap, 49), slot(&s.keymap, 34)), (mt, socd));
+    }
+    // Every other write goes too, and a full read still passes.
+    k.apply_effect(&red_breath()).unwrap();
+    k.write_macros(&[a_macro()]).unwrap();
+    k.read_all().unwrap();
+    assert!(k.is_sane(), "{:?}", k.sanity_reasons());
+    assert_eq!(slot(&sim.state().keymap, 49), mt);
 }

@@ -1,0 +1,219 @@
+# AJAZZ AK980 V2 PRO — the board that names itself "AJAZZ AK980 V2 PRO" on
+# the USB cable. AJAZZ sells more than one keyboard as an "AK980 V2 PRO"
+# (the AK980 PRO of ajazz-ak980-pro.toml among them): the name the keyboard
+# reports decides, not the one on the box.
+# `verified = true` is only for facts measured on a real device in this
+# project. No such board has been tried here: everything below comes from a
+# "Request support" report (issue #221) and from AJAZZ's own WebHID driver
+# (protocol notes, research/protokol-aa-8802.md).
+
+id = "ajazz-ak980-v2-pro"
+name = "AJAZZ AK980 V2 PRO"
+vendor = "AJAZZ"
+protocol = "ajazz-aa"
+layout = "98"
+key_count = 97
+# Not seen. AJAZZ's driver gives this name knob keys (slots 13–15) on
+# 0x8803 and none on 0x8802, and nobody has said whether the board has a
+# knob. Nothing in the app drives one: the flag only draws it, with the
+# brightness ring, on the Overview, so none is drawn. "AA" keymap writes
+# keep slots 13–15 as read whatever it says (kb_core::aa::KNOB_SLOTS).
+has_knob = false
+# Not seen either, and nothing in the app drives it. AJAZZ's driver lists a
+# "logo light on/off" Fn function for this board: a logo light, which says
+# nothing of a side strip.
+has_side_light = false
+
+# AJAZZ's driver uploads 240×135 to this board, with the AK980 PRO's screen
+# settings. Not tried on one.
+[screen]
+width = 240
+height = 135
+pixel_format = "rgb565-le"
+verified = false
+
+# The keyboard of issue #221: IDs, product string, firmware 0x0129 and the
+# report descriptors of its FF68 (commands) and FF67 (screen) collections
+# from its "Request support" report. AJAZZ's driver has settings for this
+# exact name on this PID, with the AK980 PRO's command formats, its 97 keys
+# and its screen. Firmware 0x0129 is not 769, whose code the "AA" driver's
+# guards were built from (protocol notes §F): `verified = false`, and every
+# write asks once per session.
+# The product string is the whole check: AJAZZ's driver knows six keyboards
+# on this PID ("AK980 PRO", "AJAZZ KEYBOARD", "CSOL Keyboard"…), and one
+# that names itself otherwise is offered "Request support" instead.
+[[modes]]
+kind = "usb"
+vid = 0x0C45
+pid = 0x8802
+product_contains = "AK980 V2 PRO"
+command_usage_page = 0xFF68
+display_usage_page = 0xFF67
+capabilities = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock", "battery"]
+verified = false
+verified_firmware = []
+
+# The same name on a second product id, from AJAZZ's driver alone: no
+# report, no descriptors seen. Its settings there add knob keys (slots
+# 13–15), which this file leaves out (they stay as read), and otherwise
+# differ from 0x8802's only in what AJAZZ's own pages offer. Its channels
+# must have the "AA" layout all the same (kb_core::classify); "AJAZZ
+# KEYBOARD" on this PID is another keyboard.
+[[modes]]
+kind = "usb"
+vid = 0x0C45
+pid = 0x8803
+product_contains = "AK980 V2 PRO"
+command_usage_page = 0xFF68
+display_usage_page = 0xFF67
+capabilities = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock", "battery"]
+verified = false
+verified_firmware = []
+
+# No receiver or Bluetooth mode: neither was seen. AJAZZ's driver pairs this
+# name with receivers on other product ids, under generic names that only
+# the keyboard's device information tells apart, and its Bluetooth name is
+# not known.
+
+# The AK980 PRO's firmware status lights, on the same keys. Not seen on this
+# board; only the "04 xx" family's colour reads use them today.
+[[indicators]]
+led = 32
+aa = 29
+name = "Num Lock"
+color = [255, 255, 255]
+verified = false
+
+[[indicators]]
+led = 96
+aa = 85
+name = "Fn"
+color = [255, 0, 0]
+verified = false
+
+# Physical geometry in key units (1u = one standard key): the AK980 PRO's,
+# measured from a top-down photo of the owner's board (2026-11-10). AJAZZ's
+# driver gives this board the AK980 PRO's 97 keys, in the same order and
+# with the same offsets on its music grid, so the layout is taken to be the
+# same; the board itself was not seen. The screen is drawn where the AK980
+# PRO has it, and no knob (`has_knob`).
+# `led`: the key's number in the app, the AK980 PRO's LED index. This board
+# has no "04 xx" channel and nothing is sent by these numbers: the driver
+# translates them to `aa` (kb_core::aa::AaLayout). The format asks for
+# one; the AK980 PRO's keeps the two boards' keys numbered alike in the app.
+# `hid`: the key's default HID usage (page 0x07). Fn is the vendor usage
+# 0xAF and is never remapped.
+# `aa`: the key's index in the "AA" command family (keymap slot, per-key
+# table entry): AJAZZ's WebHID driver's key list for this board, which
+# equals its AK980 PRO list (0x8039) on all 97 keys, value and HID usage
+# alike (protocol notes, research/protokol-aa-8802.md §3.3).
+[geometry]
+width = 20.5
+height = 6.5
+source = "AK980 PRO photo-2026-11-10 + vendor V2 PRO key list"
+screen = { x = 16.5, y = 0.0, w = 3.0, h = 1.0 }
+keys = [
+  # Row 0
+  { id = "esc", label = "Esc", led = 1, aa = 0, hid = 0x29, x = 0.0, y = 0.0 },
+  { id = "f1", label = "F1", led = 2, aa = 1, hid = 0x3A, x = 2.0, y = 0.0 },
+  { id = "f2", label = "F2", led = 3, aa = 2, hid = 0x3B, x = 3.0, y = 0.0 },
+  { id = "f3", label = "F3", led = 4, aa = 3, hid = 0x3C, x = 4.0, y = 0.0 },
+  { id = "f4", label = "F4", led = 5, aa = 4, hid = 0x3D, x = 5.0, y = 0.0 },
+  { id = "f5", label = "F5", led = 6, aa = 5, hid = 0x3E, x = 6.25, y = 0.0 },
+  { id = "f6", label = "F6", led = 7, aa = 6, hid = 0x3F, x = 7.25, y = 0.0 },
+  { id = "f7", label = "F7", led = 8, aa = 7, hid = 0x40, x = 8.25, y = 0.0 },
+  { id = "f8", label = "F8", led = 9, aa = 8, hid = 0x41, x = 9.25, y = 0.0 },
+  { id = "f9", label = "F9", led = 10, aa = 9, hid = 0x42, x = 10.75, y = 0.0 },
+  { id = "f10", label = "F10", led = 11, aa = 10, hid = 0x43, x = 11.75, y = 0.0 },
+  { id = "f11", label = "F11", led = 12, aa = 11, hid = 0x44, x = 12.75, y = 0.0 },
+  { id = "f12", label = "F12", led = 13, aa = 12, hid = 0x45, x = 13.75, y = 0.0 },
+  { id = "delete", label = "Del", led = 119, aa = 106, hid = 0x4C, x = 15.25, y = 0.0 },
+  # Row 1
+  { id = "grave", label = "`", led = 19, aa = 16, hid = 0x35, x = 0.0, y = 1.4 },
+  { id = "1", label = "1", led = 20, aa = 17, hid = 0x1E, x = 1.0, y = 1.4 },
+  { id = "2", label = "2", led = 21, aa = 18, hid = 0x1F, x = 2.0, y = 1.4 },
+  { id = "3", label = "3", led = 22, aa = 19, hid = 0x20, x = 3.0, y = 1.4 },
+  { id = "4", label = "4", led = 23, aa = 20, hid = 0x21, x = 4.0, y = 1.4 },
+  { id = "5", label = "5", led = 24, aa = 21, hid = 0x22, x = 5.0, y = 1.4 },
+  { id = "6", label = "6", led = 25, aa = 22, hid = 0x23, x = 6.0, y = 1.4 },
+  { id = "7", label = "7", led = 26, aa = 23, hid = 0x24, x = 7.0, y = 1.4 },
+  { id = "8", label = "8", led = 27, aa = 24, hid = 0x25, x = 8.0, y = 1.4 },
+  { id = "9", label = "9", led = 28, aa = 25, hid = 0x26, x = 9.0, y = 1.4 },
+  { id = "0", label = "0", led = 29, aa = 26, hid = 0x27, x = 10.0, y = 1.4 },
+  { id = "minus", label = "-", led = 30, aa = 27, hid = 0x2D, x = 11.0, y = 1.4 },
+  { id = "equal", label = "=", led = 31, aa = 28, hid = 0x2E, x = 12.0, y = 1.4 },
+  { id = "backspace", label = "Backspace", led = 103, aa = 92, hid = 0x2A, x = 13.0, y = 1.4, w = 2.0 },
+  { id = "home", label = "Home", led = 117, aa = 104, hid = 0x4A, x = 15.25, y = 1.4 },
+  { id = "numlock", label = "Num", led = 32, aa = 29, hid = 0x53, x = 16.5, y = 1.4 },
+  { id = "kp-slash", label = "/", led = 33, aa = 30, hid = 0x54, x = 17.5, y = 1.4 },
+  { id = "kp-star", label = "*", led = 34, aa = 31, hid = 0x55, x = 18.5, y = 1.4 },
+  { id = "kp-minus", label = "−", led = 122, aa = 109, hid = 0x56, x = 19.5, y = 1.4 },
+  # Row 2
+  { id = "tab", label = "Tab", led = 37, aa = 32, hid = 0x2B, x = 0.0, y = 2.4, w = 1.5 },
+  { id = "q", label = "Q", led = 38, aa = 33, hid = 0x14, x = 1.5, y = 2.4 },
+  { id = "w", label = "W", led = 39, aa = 34, hid = 0x1A, x = 2.5, y = 2.4 },
+  { id = "e", label = "E", led = 40, aa = 35, hid = 0x08, x = 3.5, y = 2.4 },
+  { id = "r", label = "R", led = 41, aa = 36, hid = 0x15, x = 4.5, y = 2.4 },
+  { id = "t", label = "T", led = 42, aa = 37, hid = 0x17, x = 5.5, y = 2.4 },
+  { id = "y", label = "Y", led = 43, aa = 38, hid = 0x1C, x = 6.5, y = 2.4 },
+  { id = "u", label = "U", led = 44, aa = 39, hid = 0x18, x = 7.5, y = 2.4 },
+  { id = "i", label = "I", led = 45, aa = 40, hid = 0x0C, x = 8.5, y = 2.4 },
+  { id = "o", label = "O", led = 46, aa = 41, hid = 0x12, x = 9.5, y = 2.4 },
+  { id = "p", label = "P", led = 47, aa = 42, hid = 0x13, x = 10.5, y = 2.4 },
+  { id = "lbracket", label = "[", led = 48, aa = 43, hid = 0x2F, x = 11.5, y = 2.4 },
+  { id = "rbracket", label = "]", led = 49, aa = 44, hid = 0x30, x = 12.5, y = 2.4 },
+  { id = "backslash", label = "\\", led = 67, aa = 60, hid = 0x31, x = 13.5, y = 2.4, w = 1.5 },
+  { id = "pgup", label = "PgUp", led = 118, aa = 105, hid = 0x4B, x = 15.25, y = 2.4 },
+  { id = "kp7", label = "7", led = 50, aa = 45, hid = 0x5F, x = 16.5, y = 2.4 },
+  { id = "kp8", label = "8", led = 51, aa = 46, hid = 0x60, x = 17.5, y = 2.4 },
+  { id = "kp9", label = "9", led = 52, aa = 47, hid = 0x61, x = 18.5, y = 2.4 },
+  { id = "kp-plus", label = "+", led = 123, aa = 110, hid = 0x57, x = 19.5, y = 2.4, h = 2.0 },
+  # Row 3
+  { id = "caps", label = "Caps", led = 55, aa = 48, hid = 0x39, x = 0.0, y = 3.4, w = 1.75 },
+  { id = "a", label = "A", led = 56, aa = 49, hid = 0x04, x = 1.75, y = 3.4 },
+  { id = "s", label = "S", led = 57, aa = 50, hid = 0x16, x = 2.75, y = 3.4 },
+  { id = "d", label = "D", led = 58, aa = 51, hid = 0x07, x = 3.75, y = 3.4 },
+  { id = "f", label = "F", led = 59, aa = 52, hid = 0x09, x = 4.75, y = 3.4 },
+  { id = "g", label = "G", led = 60, aa = 53, hid = 0x0A, x = 5.75, y = 3.4 },
+  { id = "h", label = "H", led = 61, aa = 54, hid = 0x0B, x = 6.75, y = 3.4 },
+  { id = "j", label = "J", led = 62, aa = 55, hid = 0x0D, x = 7.75, y = 3.4 },
+  { id = "k", label = "K", led = 63, aa = 56, hid = 0x0E, x = 8.75, y = 3.4 },
+  { id = "l", label = "L", led = 64, aa = 57, hid = 0x0F, x = 9.75, y = 3.4 },
+  { id = "semicolon", label = ";", led = 65, aa = 58, hid = 0x33, x = 10.75, y = 3.4 },
+  { id = "quote", label = "'", led = 66, aa = 59, hid = 0x34, x = 11.75, y = 3.4 },
+  { id = "enter", label = "Enter", led = 85, aa = 76, hid = 0x28, x = 12.75, y = 3.4, w = 2.25 },
+  { id = "pgdn", label = "PgDn", led = 121, aa = 108, hid = 0x4E, x = 15.25, y = 3.4 },
+  { id = "kp4", label = "4", led = 68, aa = 61, hid = 0x5C, x = 16.5, y = 3.4 },
+  { id = "kp5", label = "5", led = 69, aa = 62, hid = 0x5D, x = 17.5, y = 3.4 },
+  { id = "kp6", label = "6", led = 70, aa = 63, hid = 0x5E, x = 18.5, y = 3.4 },
+  # Row 4
+  { id = "lshift", label = "Shift", led = 73, aa = 64, hid = 0xE1, x = 0.0, y = 4.4, w = 2.25 },
+  { id = "z", label = "Z", led = 74, aa = 65, hid = 0x1D, x = 2.25, y = 4.4 },
+  { id = "x", label = "X", led = 75, aa = 66, hid = 0x1B, x = 3.25, y = 4.4 },
+  { id = "c", label = "C", led = 76, aa = 67, hid = 0x06, x = 4.25, y = 4.4 },
+  { id = "v", label = "V", led = 77, aa = 68, hid = 0x19, x = 5.25, y = 4.4 },
+  { id = "b", label = "B", led = 78, aa = 69, hid = 0x05, x = 6.25, y = 4.4 },
+  { id = "n", label = "N", led = 79, aa = 70, hid = 0x11, x = 7.25, y = 4.4 },
+  { id = "m", label = "M", led = 80, aa = 71, hid = 0x10, x = 8.25, y = 4.4 },
+  { id = "comma", label = ",", led = 81, aa = 72, hid = 0x36, x = 9.25, y = 4.4 },
+  { id = "period", label = ".", led = 82, aa = 73, hid = 0x37, x = 10.25, y = 4.4 },
+  { id = "slash", label = "/", led = 83, aa = 74, hid = 0x38, x = 11.25, y = 4.4 },
+  { id = "rshift", label = "Shift", led = 84, aa = 75, hid = 0xE5, x = 12.25, y = 4.4, w = 1.5 },
+  { id = "up", label = "↑", led = 101, aa = 90, hid = 0x52, x = 13.85, y = 4.5 },
+  { id = "kp1", label = "1", led = 86, aa = 77, hid = 0x59, x = 16.5, y = 4.4 },
+  { id = "kp2", label = "2", led = 87, aa = 78, hid = 0x5A, x = 17.5, y = 4.4 },
+  { id = "kp3", label = "3", led = 88, aa = 79, hid = 0x5B, x = 18.5, y = 4.4 },
+  { id = "kp-enter", label = "Enter", led = 106, aa = 95, hid = 0x58, x = 19.5, y = 4.4, h = 2.0 },
+  # Row 5
+  { id = "lctrl", label = "Ctrl", led = 91, aa = 80, hid = 0xE0, x = 0.0, y = 5.4, w = 1.25 },
+  { id = "lwin", label = "Win", led = 92, aa = 81, hid = 0xE3, x = 1.25, y = 5.4, w = 1.25 },
+  { id = "lalt", label = "Alt", led = 93, aa = 82, hid = 0xE2, x = 2.5, y = 5.4, w = 1.25 },
+  { id = "space", label = "", led = 94, aa = 83, hid = 0x2C, x = 3.75, y = 5.4, w = 6.0 },
+  { id = "fn", label = "Fn", led = 96, aa = 85, hid = 0xAF, x = 9.75, y = 5.4, w = 1.25 },
+  { id = "rctrl", label = "Ctrl", led = 98, aa = 87, hid = 0xE4, x = 11.0, y = 5.4, w = 1.25 },
+  { id = "left", label = "←", led = 99, aa = 88, hid = 0x50, x = 12.85, y = 5.5 },
+  { id = "down", label = "↓", led = 100, aa = 89, hid = 0x51, x = 13.85, y = 5.5 },
+  { id = "right", label = "→", led = 102, aa = 91, hid = 0x4F, x = 14.85, y = 5.5 },
+  { id = "kp0", label = "0", led = 104, aa = 93, hid = 0x62, x = 16.5, y = 5.4, w = 2.0 },
+  { id = "kp-dot", label = ".", led = 105, aa = 94, hid = 0x63, x = 18.5, y = 5.4 },
+]

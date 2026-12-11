@@ -1,17 +1,21 @@
-// First run, or no keyboard connected: which keyboard the app supports, how
+// First run, or no keyboard connected: which keyboards the app supports, how
 // to connect it, and what works without it. Shown in place of Genel bakış
 // and Bağlantı until a keyboard is found (the app looks every 2 seconds).
 // A SONiX or AJAZZ keyboard the app doesn't support yet gets a card on top
-// with "Request support" (lib/report.ts). An AK980 PRO on an AJAZZ firmware
-// Keymotion doesn't know yet gets its own card: what it is, calmly. (Firmware
-// 769, 3.01, is supported in beta: such a keyboard opens the app as usual.)
+// with "Request support" (lib/report.ts); one that looks like a 2.4 GHz
+// receiver also says to connect the keyboard with its cable. An AK980 PRO
+// on an AJAZZ firmware Keymotion doesn't know yet gets its own card: what it
+// is, calmly. (Firmware 769, 3.01, and the AK980 V2 PRO are supported in
+// beta: such a keyboard opens the app as usual.)
 
 import { ArrowUpRight, BellRing, Images, Keyboard, Timer, type LucideIcon } from "lucide-react";
 import type { UnsupportedKeyboard } from "../bindings/UnsupportedKeyboard";
+import { BetaPill } from "../components/KeyboardNotices";
 import { ModeSwitch } from "../components/ModeSwitch";
 import { modelTitle, useT, type MessageKey } from "../lib/i18n";
 import { openLink } from "../lib/ipc";
-import { SUPPORTED_MODEL, SUPPORTED_MODEL_ID, docsPage } from "../lib/offline";
+import { looksLikeReceiver } from "../lib/newFirmware";
+import { SUPPORTED_MODEL, SUPPORTED_MODEL_ID, SUPPORTED_MODELS, docsPage } from "../lib/offline";
 import { useReport, useUnsupported } from "../lib/report";
 import { useApp } from "../lib/store";
 
@@ -88,6 +92,12 @@ export function Welcome() {
           <div className="flex min-w-[240px] flex-1 flex-col gap-1">
             <span className="text-[12px] text-ink-3">{t("unsupported.title")}</span>
             <span className="text-[15px] font-semibold">{k.name ?? t("unsupported.unnamed")}</span>
+            {/* A receiver: Keymotion works with the keyboard on its cable. */}
+            {looksLikeReceiver(k) && (
+              <p className="text-[13px] text-ink-2" data-unsupported-receiver>
+                {t("unsupported.receiver")}
+              </p>
+            )}
             <p className="text-[13px] text-ink-2">{t("unsupported.body")}</p>
           </div>
           <button
@@ -135,7 +145,12 @@ export function Welcome() {
       <section className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
         <div className="flex flex-col gap-0.5">
           <span className="text-[12px] text-ink-3">{t("welcome.supported")}</span>
-          <span className="text-[15px] font-semibold">{modelTitle(t, SUPPORTED_MODEL_ID, SUPPORTED_MODEL)}</span>
+          {SUPPORTED_MODELS.map((m) => (
+            <span key={m.id} className="flex items-center gap-2 text-[15px] font-semibold" data-welcome-model={m.id}>
+              {modelTitle(t, m.id, m.name)}
+              {m.beta && <BetaPill />}
+            </span>
+          ))}
         </div>
         <button
           type="button"

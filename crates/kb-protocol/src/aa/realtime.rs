@@ -73,11 +73,27 @@ mod tests {
         let changed: Vec<usize> = (0..f.len()).filter(|&i| f[i] != raw[i]).collect();
         assert_eq!(changed, [3], "one colour byte, one step");
         assert_eq!(f[3], 0xAB);
-        // Index bytes are never touched.
-        let mut all = FORBIDDEN[0].to_vec();
-        all.extend_from_slice(&FORBIDDEN[1]);
+        // The chip type 2 sequence `AA 42 89 5A FF 75 62 CC`: blue AA, key
+        // 0x42 coloured 89 5A FF, key 0x75 coloured 62 CC ...
+        let order = [1u8, 0x42, 0x75];
+        let colors = |i: u8| match i {
+            1 => [0, 0, 0xAA],
+            0x42 => [0x89, 0x5A, 0xFF],
+            _ => [0x62, 0xCC, 0],
+        };
+        let raw: Vec<u8> = order.iter().flat_map(|&i| std::iter::once(i).chain(colors(i))).collect();
+        assert_eq!(find_forbidden(&raw), Some(3));
+        let f = frame(&order, colors);
+        assert_eq!(find_forbidden(&f), None);
+        assert_eq!((0..f.len()).filter(|&i| f[i] != raw[i]).collect::<Vec<_>>(), [3]);
+        // Every sequence, one after the other: index bytes are never
+        // touched.
+        let mut all = FORBIDDEN.concat();
         defuse(&mut all);
-        assert_eq!((all[0], all[4], all[8], all[12]), (0xAA, 0xFF, 0xAA, 0xFF));
+        assert_eq!(all.len(), 8 * FORBIDDEN.len());
+        for (i, seq) in FORBIDDEN.iter().enumerate() {
+            assert_eq!((all[8 * i], all[8 * i + 4]), (seq[0], seq[4]), "{seq:02X?}");
+        }
         assert_eq!(find_forbidden(&all), None);
     }
 }

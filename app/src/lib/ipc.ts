@@ -3,8 +3,9 @@
 // Browser mock (development only): outside Tauri, `pnpm dev` in a browser
 // uses stand-ins for the backend so the UI can be designed and tested
 // (`?mock=usb|bluetooth|dongle|none`, `?fw=`, `?clock=wait`, `?reset=`, `?failPart=`,
-// `?unsupported`, `?mock=newfw|old-8009`, `?mock=aa769&aa=…`, `?crash`, `mock-close-requested`; lib/screen.ts, live.ts, pomodoro.ts, calendar.ts,
-// reminders.ts and gauges.ts have their own). Every mock branch is guarded
+// `?unsupported`, `?unsupported=receiver`, `?mock=newfw|old-8009`, `?mock=aa769&aa=…` (the AK980 PRO on 3.01),
+// `?mock=aa8802&aa=…` (the AK980 V2 PRO on 1.29), `?crash`, `mock-close-requested`; lib/screen.ts, live.ts,
+// pomodoro.ts, calendar.ts, reminders.ts and gauges.ts have their own). Every mock branch is guarded
 // by `import.meta.env.DEV`, written out at the guard itself: Vite replaces
 // it with `false` in a production build, so the mock code and its switches
 // are not in the installed app. There, outside Tauri, calls reject (below).
@@ -53,8 +54,10 @@ import type { AaReadBack } from "../bindings/AaReadBack";
 import type { AaStatus } from "../bindings/AaStatus";
 // Generated from Rust by `cargo test` (dto.rs export_mock_geometry).
 import ak980Geometry from "../bindings/geometry-ajazz-ak980-pro.json";
+import v2ProGeometry from "../bindings/geometry-ajazz-ak980-v2-pro.json";
 import mockKeymapCatalog from "../bindings/keymap-catalog.json";
 import mockCatalog from "../bindings/lighting-catalog.json";
+import { looksLikeReceiver } from "./newFirmware";
 import { FF13_LIMITS } from "./offline";
 
 export const inTauri = isTauri();
@@ -482,10 +485,10 @@ let mockKeymap: KeymapState = {
  *  another one). */
 const mockSource = "mock";
 
-/** `?mock=aa769`: the keyboard reports its keymap and macros; with
- *  `&aa=elsewhere`, B and macro M2 were set in AJAZZ's tool. */
+/** `?mock=aa769` or `aa8802`: the keyboard reports its keymap and macros;
+ *  with `&aa=elsewhere`, B and macro M2 were set in AJAZZ's tool. */
 function mockAaRecords<T extends KeymapState | MacrosState>(state: T, fixed: (s: T) => T): T {
-  if (new URLSearchParams(location.search).get("mock") !== "aa769") return state;
+  if (!mockAa()) return state;
   const flags = new Set((new URLSearchParams(location.search).get("aa") ?? "").split(","));
   const read = { ...state, readMs: Date.now() - 4 * 60_000, source: flags.has("stale") ? "stale" : mockSource };
   return flags.has("elsewhere") ? fixed(read) : read;
@@ -725,9 +728,9 @@ export async function getDiagnostics(language: string, context?: string): Promis
     // made-up values, so previews and screenshots look right.
     await mockDelay(150);
     const what = context ? `\n\nWhat happened:\n  ${context.split("\n").join("\n  ")}` : "";
-    // `?mock=aa769`: the "AA" keyboard's section, as the simulator gives it
-    // (app/src-tauri/src/aa.rs `AaDriver::diagnostics`).
-    const aa = new URLSearchParams(location.search).get("mock") === "aa769";
+    // `?mock=aa769` or `aa8802`: the "AA" keyboard's section, as the
+    // simulator gives it (app/src-tauri/src/aa.rs `AaDriver::diagnostics`).
+    const aa = mockAa();
     const saved = (Object.keys(mockReadBack) as (keyof AaReadBack)[]).filter((k) => mockReadBack[k] !== null);
     const names: Record<keyof AaReadBack, string> = {
       effect: "effect",
@@ -740,17 +743,20 @@ export async function getDiagnostics(language: string, context?: string): Promis
       ? [
           "",
           '"AA" keyboard:',
-          "  ajazz-ak980-pro.aa on USB 8039, firmware 3.01",
-          "  parsed: vid 0C45 pid 8039 version 0301 product 0033 work mode 0 battery 100 charge 2 macro space 3072 tft frames 146",
+          `  ${aa.modelId}.aa on USB ${aa.pid}, firmware ${aa.firmware}`,
+          `  parsed: vid 0C45 pid ${aa.pid} version ${aa.release} product ${aa.productCode.toString(16).toUpperCase().padStart(4, "0")} work mode 0 battery 100 charge 2 macro space 3072 tft frames 146`,
           "  effect (0x13, 16 bytes, full, 10 non-zero): 01 FF FF FF FF 00 00 00 01 05 03 00 00 00 AA 55 = mode 1, colour FF FF FF, colour mode 1, brightness 5, speed 3, direction 0",
           "  per-key table (0x14, 512 bytes, full, 129 non-zero): 128 entries, 1 all zero; byte 0 = its index in 128 of 128 entries",
           "  full read: done, passed the sanity check",
           "  writes: allowed",
           `  saves read back as written since connected: ${saved.map((k) => names[k]).join(", ") || "none yet"}`,
           "  unexpected replies: 0, resets reported: 0, another program suspected: false",
-          "  backup: aa-8039-0301-1763500000000.json",
+          `  backup: ${mockAaBackupFile(aa)}`,
         ]
       : [];
+    const keyboard = aa
+      ? `  ${aa.name} (${aa.modelId}), usb, firmware ${aa.firmware}, product "${aa.product}"`
+      : '  AJAZZ AK980 PRO (ajazz-ak980-pro), usb, firmware 1.06, product "AK980 PRO"';
     return [
       "Keymotion diagnostics",
       `Created: ${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}`,
@@ -760,7 +766,7 @@ export async function getDiagnostics(language: string, context?: string): Promis
       `UI language: ${language}${what}`,
       "",
       "Keyboards:",
-      `  AJAZZ AK980 PRO (ajazz-ak980-pro), usb, firmware ${aa ? "3.01" : "1.06"}, product "AK980 PRO"`,
+      keyboard,
       ...aaSection,
       "",
       "Data files:",
@@ -813,12 +819,15 @@ export async function crashSeen(name: string): Promise<void> {
 }
 
 const MOCK_UNSUPPORTED: UnsupportedKeyboard[] = [{ id: "0C45:8009:usb", name: "SONiX AK820 PRO" }];
+/** `?unsupported=receiver`: a 2.4 GHz receiver Keymotion doesn't take
+ *  (another maker's, or AJAZZ's with a name that doesn't say AK980 PRO). */
+const MOCK_RECEIVER: UnsupportedKeyboard[] = [{ id: "0C45:FEFC:usb", name: "HS USB Dongle" }];
 /** An AK980 PRO the backend doesn't take, and no supported keyboard:
  *  `?mock=newfw` on an AJAZZ firmware Keymotion doesn't know yet, as
  *  0C45:8029 with the new firmware's screen channel (usage page 0xFF67);
  *  `?mock=old-8009` on the old firmware but not taken (no 0xFF67: the
- *  generic card). Firmware 769 (3.01) is a supported keyboard now:
- *  `?mock=aa769`. */
+ *  generic card). Firmware 769 (3.01) and the AK980 V2 PRO are supported
+ *  keyboards now: `?mock=aa769`, `?mock=aa8802`. */
 const MOCK_AK980: Record<string, { id: string; release: string; pages: string[] }> = {
   newfw: { id: "0C45:8029:usb", release: "0302", pages: ["0001", "000C", "FF67", "FF68"] },
   "old-8009": { id: "0C45:8009:usb", release: "0106", pages: ["0001", "000C", "FF13"] },
@@ -830,7 +839,9 @@ export async function getUnsupportedKeyboards(): Promise<UnsupportedKeyboard[]> 
   if (import.meta.env.DEV && !inTauri) {
     const ak980 = mockAk980();
     if (ak980) return [{ id: ak980.id, name: "AK980 PRO" }];
-    return new URLSearchParams(location.search).has("unsupported") ? MOCK_UNSUPPORTED : [];
+    const q = new URLSearchParams(location.search);
+    if (q.get("unsupported") === "receiver") return MOCK_RECEIVER;
+    return q.has("unsupported") ? MOCK_UNSUPPORTED : [];
   }
   return invoke<UnsupportedKeyboard[]>("unsupported_keyboards");
 }
@@ -850,6 +861,13 @@ export async function unsupportedReport(id: string): Promise<string> {
       const [vid, pid] = id.split(":");
       const pages = ak980.pages.map((p, i) => `  ${i + 1}. usage page 0x${p}, usage 0x0001, interface ${i}`);
       return `Keymotion keyboard support request\nApp version: 0.1.0-dev\n\nKeyboard: AK980 PRO\nMaker: SONiX\nUSB ids: VID ${vid}, PID ${pid}, release 0x${ak980.release}\nConnection: USB\n\nCollections (${pages.length}):\n${pages.join("\n")}\n`;
+    }
+    const receiver = MOCK_RECEIVER.find((k) => k.id === id);
+    if (receiver) {
+      // As the backend notes it (diagnostics.rs `keyboard_details`).
+      const [vid, pid] = id.split(":");
+      const note = looksLikeReceiver(receiver) ? " (looks like a 2.4 GHz receiver)" : "";
+      return `Keymotion keyboard support request\nApp version: 0.1.0-dev\nWindows: Windows 11 Home 25H2 (build 26200.7171)\n\nKeyboard: ${receiver.name}${note}\nMaker: SONiX\nUSB ids: VID ${vid}, PID ${pid}, release 0x0100\nConnection: USB\n\nCollections (2):\n  1. usage page 0x0001, usage 0x0006 (keyboard), interface 0\n     descriptor, 4 bytes:\n     05 01 09 06\n  2. usage page 0x000C, usage 0x0001, interface 1\n     descriptor, 4 bytes:\n     05 0C 09 01\n`;
     }
     return `Keymotion keyboard support request\nApp version: 0.1.0-dev\n\nKeyboard: SONiX AK820 PRO\nUSB ids: ${id}\n\nCollections (1):\n  1. usage page 0x0001, usage 0x0006 (keyboard)\n     descriptor, 4 bytes:\n     05 01 09 06\n`;
   }
@@ -1342,8 +1360,69 @@ async function mockLoadProfilePart(modelId: string, id: string, part: ProfilePar
 
 const mockDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** `?mock=aa769`: when a save of each kind last read back on the stand-in
- *  keyboard (`AaStatus.readBack`), and who follows its list. */
+/** A stand-in keyboard of AJAZZ's "AA" family: what it reports. */
+export interface MockAa {
+  modelId: string;
+  /** The model file's name. */
+  name: string;
+  /** Its USB product string. */
+  product: string;
+  /** Its USB product id and release, as the reports write them. */
+  pid: string;
+  release: string;
+  firmware: string;
+  /** The product code in its device information (command 0x10). */
+  productCode: number;
+  /** The model file has a 2.4 GHz and a Bluetooth mode too. */
+  wireless: boolean;
+  /** The AK980 PRO's measured body: a knob, a side light, a screen tried
+   *  on a keyboard. The V2 PRO's model file claims none of them. */
+  ak980Body: boolean;
+}
+
+/** `?mock=aa769`: an AK980 PRO on AJAZZ's firmware 3.01 ("769");
+ *  `?mock=aa8802`: an AK980 V2 PRO on firmware 1.29 (issue #221; its model
+ *  file has the cable only). */
+export const MOCK_AA = {
+  aa769: {
+    modelId: "ajazz-ak980-pro",
+    name: "AJAZZ AK980 PRO",
+    product: "AK980 PRO",
+    pid: "8039",
+    release: "0301",
+    firmware: "3.01",
+    productCode: 0x33,
+    wireless: true,
+    ak980Body: true,
+  },
+  aa8802: {
+    modelId: "ajazz-ak980-v2-pro",
+    name: "AJAZZ AK980 V2 PRO",
+    product: "AJAZZ AK980 V2 PRO",
+    pid: "8802",
+    release: "0129",
+    firmware: "1.29",
+    productCode: 14,
+    wireless: false,
+    ak980Body: false,
+  },
+} satisfies Record<string, MockAa>;
+
+/** Browser preview only: the stand-in "AA" keyboard the address asks for
+ *  (`?mock=aa769`, `?mock=aa8802`), if any. */
+export function mockAa(): MockAa | null {
+  if (!import.meta.env.DEV || inTauri || typeof location === "undefined") return null;
+  const mode = new URLSearchParams(location.search).get("mock") ?? "";
+  return Object.hasOwn(MOCK_AA, mode) ? MOCK_AA[mode as keyof typeof MOCK_AA] : null;
+}
+
+/** The backup the stand-in "AA" keyboard's first connection left. */
+export function mockAaBackupFile(aa: MockAa, atMs = 1763500000000): string {
+  return `aa-${aa.pid}-${aa.release}-${atMs}.json`;
+}
+
+/** `?mock=aa769`, `aa8802`: when a save of each kind last read back on the
+ *  stand-in keyboard (`AaStatus.readBack`), and who follows its list. */
 const mockReadBack: AaReadBack = { effect: null, perKey: null, keymap: null, macros: null, restore: null };
 const mockKeyboardListeners = new Set<(k: KeyboardInfo[]) => void>();
 
@@ -1361,7 +1440,8 @@ export function mockSaved(kind: keyof AaReadBack) {
 function mockKeyboards(): KeyboardInfo[] {
   const mode = new URLSearchParams(location.search).get("mock") ?? "bluetooth";
   if (mode === "none" || mode in MOCK_AK980) return [];
-  if (mode === "aa769") return [mockAaKeyboard()];
+  const aa = mockAa();
+  if (aa) return [mockAaKeyboard(aa)];
   const usb = mode === "usb";
   const dongle = mode === "dongle";
   const usbFeatures: KeyboardInfo["features"] = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock"];
@@ -1414,7 +1494,8 @@ const AA_LIMITS: KeyboardInfo["limits"] = {
 
 /**
  * `?mock=aa769`: an AK980 PRO on AJAZZ's firmware 3.01 ("769") on the cable,
- * the "AA" family, as the simulator reports it. `&aa=` adds states, comma
+ * the "AA" family, as the simulator reports it; `?mock=aa8802`: an AK980 V2
+ * PRO on firmware 1.29, the same family. `&aa=` adds states, comma
  * separated: `insane`, `notread`, `nobackup` (why nothing is written);
  * `blocked` (live lights don't show on its keys for now: it was just
  * switched on or reset); `other` (another program talks to it); `charging`; `clock` (its clock page is at
@@ -1424,7 +1505,7 @@ const AA_LIMITS: KeyboardInfo["limits"] = {
  * factory reset on Fn+Space); `stale` (saves see keys and macros changed
  * in another program).
  */
-function mockAaKeyboard(): KeyboardInfo {
+function mockAaKeyboard(aa: MockAa): KeyboardInfo {
   const flags = new Set((new URLSearchParams(location.search).get("aa") ?? "").split(",").filter(Boolean));
   const features: KeyboardInfo["features"] = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock", "battery"];
   const readOnly: AaStatus["readOnly"] = flags.has("insane")
@@ -1437,11 +1518,17 @@ function mockAaKeyboard(): KeyboardInfo {
   const liveLightsOff: AaStatus["liveLightsOff"] = flags.has("blocked")
     ? { kind: "blocked", reason: "the keyboard was just switched on or reset and ignores live lights for a moment" }
     : null;
+  const wireless: KeyboardInfo["modes"] = aa.wireless
+    ? [
+        { connection: "dongle", features: [], verified: false },
+        { connection: "bluetooth", features: ["battery"], verified: true },
+      ]
+    : [];
   return {
-    key: "ajazz-ak980-pro.aa:Usb",
-    modelId: "ajazz-ak980-pro",
+    key: `${aa.modelId}.aa:Usb`,
+    modelId: aa.modelId,
     protocol: "ajazz-aa",
-    recordId: "ajazz-ak980-pro.aa",
+    recordId: `${aa.modelId}.aa`,
     limits: AA_LIMITS,
     batteryOverUsb: true,
     device: {
@@ -1453,32 +1540,28 @@ function mockAaKeyboard(): KeyboardInfo {
       readOnly,
       liveLightsOff,
       otherProgramSuspected: flags.has("other"),
-      backup: readOnly?.kind === "no-backup" ? null : "aa-8039-0301-1763500000000.json",
+      backup: readOnly?.kind === "no-backup" ? null : mockAaBackupFile(aa),
       effectColorKnown: true,
       readBack: { ...mockReadBack },
     },
-    modelName: "AJAZZ AK980 PRO",
+    modelName: aa.name,
     vendor: "AJAZZ",
     layout: "98",
     keyCount: 97,
-    hasKnob: true,
-    hasSideLight: true,
-    screen: { width: 240, height: 135, verified: true },
+    hasKnob: aa.ak980Body,
+    hasSideLight: aa.ak980Body,
+    screen: { width: 240, height: 135, verified: aa.ak980Body },
     connection: "usb",
-    product: "AK980 PRO",
-    firmware: "3.01",
+    product: aa.product,
+    firmware: aa.firmware,
     features,
-    modes: [
-      { connection: "usb", features, verified: false },
-      { connection: "dongle", features: [], verified: false },
-      { connection: "bluetooth", features: ["battery"], verified: true },
-    ],
+    modes: [{ connection: "usb", features, verified: false }, ...wireless],
     hasCommandChannel: true,
     hasDisplayChannel: true,
     bleName: null,
     bleAddress: null,
     bleConnected: false,
     battery: { percent: 100, readAtMs: Date.now() - 20_000 },
-    geometry: ak980Geometry as GeometryInfo,
+    geometry: (aa.ak980Body ? ak980Geometry : v2ProGeometry) as GeometryInfo,
   };
 }

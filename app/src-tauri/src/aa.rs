@@ -1307,12 +1307,16 @@ fn app_mode(s: &AaSnapshot, app: Option<AaEffect>) -> Option<u8> {
 
 /// The device information as the app shows it. Only `1` is taken as
 /// "charging": what the other charge values mean is not known. Firmware
-/// 769 has no "waiting for an update" field (protocol notes §F.7).
+/// 769 has no "waiting for an update" field (protocol notes §F.7); on
+/// other firmware that byte closes the sanity gate, not shown here. The
+/// screen's frames are what an upload may hold, as the driver keeps to
+/// them ([`kb_protocol::aa::screen::frame_limit`]): an untried firmware
+/// that reports none gets a still picture only.
 pub fn device_report(i: &DeviceInfo) -> DeviceReport {
     DeviceReport {
         battery: (i.battery_level <= 100).then_some(i.battery_level),
         charge: (i.charge_status == 1).then_some(ChargeState::Charging),
-        screen_max_frames: (i.tft_max_frames > 0).then_some(u32::from(i.tft_max_frames)),
+        screen_max_frames: Some(kb_protocol::aa::screen::frame_limit(i) as u32),
     }
 }
 

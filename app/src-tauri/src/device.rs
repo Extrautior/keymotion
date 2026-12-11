@@ -3667,7 +3667,12 @@ mod tests {
         /// [`actor`], the simulated keyboard set up by `prepare` first (as
         /// another program left it).
         fn actor_with(dir: &Path, faults: &str, prepare: impl FnOnce(&Sim)) -> (Actor, Sim) {
-            let board = SimBoard::new("aa769", faults).unwrap();
+            actor_on("aa769", dir, faults, prepare)
+        }
+
+        /// [`actor_with`] on the simulated keyboard `name` (sim.rs).
+        fn actor_on(name: &str, dir: &Path, faults: &str, prepare: impl FnOnce(&Sim)) -> (Actor, Sim) {
+            let board = SimBoard::new(name, faults).unwrap();
             let sim = board.sim().clone();
             prepare(&sim);
             let shared = Arc::new(Mutex::new(Snapshot::default()));
@@ -3781,6 +3786,58 @@ mod tests {
             call(&mut a, Request::SyncClock).unwrap();
             assert!(sim.state().clock.is_some());
             assert!(call(&mut a, Request::WriteBlocked).unwrap().is_none());
+        }
+
+        #[test]
+        fn the_v2_pro_is_listed_asks_about_its_firmware_and_takes_writes() {
+            let dir = TempDir::new("actor-v2-pro");
+            let (mut a, sim) = actor_on("aa8802", &dir.0, "", |_| {});
+            let k = info(&a);
+            assert_eq!((k.model_id.as_str(), k.model_name.as_str()), ("ajazz-ak980-v2-pro", "AJAZZ AK980 V2 PRO"));
+            assert_eq!((k.record_id.as_str(), k.firmware.as_deref()), ("ajazz-ak980-v2-pro.aa", Some("1.29")));
+            assert_eq!(k.screen.as_ref().map(|s| (s.width, s.height)), Some((240, 135)));
+            assert!(!k.has_knob, "none was seen");
+            let status = k.aa_status.clone().expect("read when it appeared");
+            assert_eq!(status.read_only, None);
+            assert!(status.backup.as_deref().is_some_and(|f| f.starts_with("aa-8802-0129-")));
+            assert_eq!(k.battery.as_ref().map(|b| b.percent), Some(100), "the keyboard's own report");
+            assert_eq!(writes(&sim), 0, "nothing written by connecting");
+
+            // Firmware 1.29 was never tried: the first write asks, once.
+            let e = call(&mut a, |r| Request::ApplyEffect(settings(), r)).unwrap_err();
+            assert_eq!(e, "untested keyboard firmware 1.29");
+            assert_eq!(writes(&sim), 0);
+            a.handle(Request::ConfirmFirmware("1.29".into()));
+
+            call(&mut a, |r| Request::ApplyEffect(settings(), r)).unwrap();
+            assert_eq!(sim.state().effect[0], 2);
+            let keys = &Sim::v2_pro_model().geometry.as_ref().unwrap().keys;
+            let led = |id: &str| keys.iter().find(|k| k.id == id).unwrap().led;
+            call(&mut a, |reply| Request::ApplyPerKey { colors: vec![(led("esc"), [7, 8, 9])], brightness: 5, reply })
+                .unwrap();
+            assert_eq!(kb_protocol::aa::perkey::get(&sim.state().per_key, 0), [7, 8, 9], "Esc is slot 0");
+            let stored = call(&mut a, |reply| Request::ApplyKeymap {
+                layer: Layer::Base,
+                entries: vec![(led("a"), KeyAction::key(0x05))],
+                base: None,
+                reply,
+            })
+            .unwrap();
+            assert_eq!(stored.base.entries.len(), 1);
+            assert!(a.keymaps.models.contains_key("ajazz-ak980-v2-pro.aa"), "its own record");
+            assert_eq!(kb_protocol::aa::keymap::entry(&sim.state().keymap, 49), [2, 0, 5, 0], "A is slot 49");
+            use kb_protocol::sonix::macros::{MacroStep, StepKind};
+            let steps = vec![
+                crate::settings::StoredStep(MacroStep::new(StepKind::KeyDown, 4, 20)),
+                crate::settings::StoredStep(MacroStep::new(StepKind::KeyUp, 4, 20)),
+            ];
+            let slots = vec![Some(StoredMacro { name: "x".into(), steps })];
+            call(&mut a, |reply| Request::ApplyMacros { slots, base: None, reply }).unwrap();
+            assert!(!sim.state().sent(cmd::SET_MACROS).is_empty());
+            call(&mut a, Request::SyncClock).unwrap();
+            assert!(sim.state().clock.is_some());
+            assert!(call(&mut a, Request::WriteBlocked).unwrap().is_none());
+            assert_eq!(info(&a).aa_status.unwrap().read_only, None, "every write read back");
         }
 
         #[test]

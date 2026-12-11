@@ -199,20 +199,27 @@ pub fn section_lines(s: &AaSnapshot) -> Vec<String> {
     let d = &s.device;
     let blocks: usize = s.macro_blocks.iter().map(|b| b.bytes.0.len()).sum();
     let slots: Vec<u64> = s.macro_blocks.iter().map(|b| u64::from(b.slot)).collect();
+    // The product code also in decimal, as AJAZZ's driver names models by
+    // it (14 is expected from the AK980 V2 PRO); the macro memory with
+    // byte 1, which says whether its size holds, and the memory the driver
+    // keeps to on this keyboard.
+    let kept_to = s.device_info().map_or_else(|| "?".to_string(), |i| macros::area(&i).to_string());
     vec![
         format!("device information {}: {}", head(cmd::DEVICE_INFO, &s.info.0, info::LEN), hex(&s.info.0)),
         format!(
-            "parsed: vid {:04X} pid {:04X} version {:04X} product {:04X} work mode {} battery {} charge {} \
-             macro space {} tft frames {} direction {} frame version {} lighting version {} firmware status {} \
-             profile {}/{}",
+            "parsed: vid {:04X} pid {:04X} version {:04X} product {:04X} ({}) work mode {} battery {} charge {} \
+             macro space {} (flag {}, kept to {kept_to}) tft frames {} direction {} frame version {} \
+             lighting version {} firmware status {} profile {}/{}",
             d.vid,
             d.pid,
             d.version,
+            d.product,
             d.product,
             d.work_mode,
             d.battery_level,
             d.charge_status,
             d.macro_space_size,
+            d.macro_space_flag,
             d.tft_max_frames,
             d.tft_direction,
             d.frame_version,
@@ -470,7 +477,9 @@ mod tests {
         let text = lines.join("\n");
         for part in [
             "device information (0x10, 48 bytes, full, 15 non-zero): 40 00 00 0C 45 0C 39 80 02 03 FF FF 01",
-            "parsed: vid 0C45 pid 8039 version 0302",
+            "parsed: vid 0C45 pid 8039 version 0302 product 0033 (51) work mode 0",
+            // A patched 769 that does not vouch for its 3072 bytes: 912.
+            "macro space 3072 (flag 0, kept to 912) tft frames 146",
             "options (0x11, 56 bytes, full, all 00): 00 00",
             "base layer (0x12, 512 bytes, full, 208 non-zero): 128 entries, 24 all zero; byte 0 (page): 02 in 104, 00 in 24",
             "effect (0x13, 16 bytes, full, 9 non-zero): 05 FF FF FF 00 00 00 00 01 05 03 00 00 00 AA 55 = mode 5, colour FF FF FF, colour mode 1, brightness 5, speed 3, direction 0",
@@ -481,6 +490,24 @@ mod tests {
             assert!(text.contains(part), "{part:?} missing:\n{text}");
         }
         assert_eq!(lines.len(), 10, "{text}");
+
+        // The AK980 V2 PRO's answer, as far as it is expected: product 14,
+        // and its macro memory with whatever byte 1 says.
+        let mut v2 = tester_snapshot();
+        v2.info.0[6..10].copy_from_slice(&[0x02, 0x88, 0x29, 0x01]);
+        v2.info.0[14] = 14;
+        for (flag, kept) in [(0u8, 912), (1, 3072)] {
+            v2.info.0[1] = flag;
+            v2.device = DeviceInfo::parse(&v2.info.0).unwrap().into();
+            let parsed = section_lines(&v2)[1].clone();
+            assert!(parsed.starts_with("parsed: vid 0C45 pid 8802 version 0129 product 000E (14) "), "{parsed}");
+            assert!(parsed.contains(&format!("macro space 3072 (flag {flag}, kept to {kept})")), "{parsed}");
+        }
+        // Firmware 769 says 0 and keeps its three pages.
+        let mut fw769 = tester_snapshot();
+        fw769.info.0[8] = 0x01;
+        fw769.device = DeviceInfo::parse(&fw769.info.0).unwrap().into();
+        assert!(section_lines(&fw769)[1].contains("macro space 3072 (flag 0, kept to 3072)"));
 
         let reasons = tester_reasons();
         assert_eq!(summarize_reasons(&reasons), ["per-key entry 1-127 starts with 0"]);
@@ -497,9 +524,9 @@ mod tests {
     fn reasons_point_at_their_tables() {
         let r = |s: &str| failed_tables(&[s.to_string()]);
         assert_eq!(r("per-key entry 3 starts with 0"), [Table::PerKey]);
-        assert_eq!(r("base layer slot 4: unknown entry page 0x0E"), [Table::Base]);
-        assert_eq!(r("Fn layer slot 4: unknown entry page 0x0E"), [Table::Fn]);
-        assert_eq!(r("factory Fn layer slot 4: unknown entry page 0x0E"), [Table::FactoryFn]);
+        assert_eq!(r("base layer slot 4: unknown entry page 0x11"), [Table::Base]);
+        assert_eq!(r("Fn layer slot 4: unknown entry page 0x11"), [Table::Fn]);
+        assert_eq!(r("factory Fn layer slot 4: unknown entry page 0x11"), [Table::FactoryFn]);
         assert_eq!(r("macro 3 at address 9000 is outside the macro memory or unreadable"), [Table::Macros]);
         assert_eq!(r("the per-key table read is 500 bytes, expected 512"), [Table::PerKey]);
         assert!(r("unknown effect mode 99").is_empty());

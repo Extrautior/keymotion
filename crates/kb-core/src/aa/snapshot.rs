@@ -6,7 +6,9 @@
 //! the per-key table may be all `00` (after a firmware update or a HID
 //! reset) or all `FF` (never programmed), so its entries are not checked;
 //! byte 32 of the device information is no field of that firmware, so it
-//! is not either.
+//! is not either there. On any other firmware it is AJAZZ's "firmware
+//! status": 1 makes AJAZZ's own driver stop and offer an update (8802 notes
+//! §3.10), and anything but 0 closes the gate.
 
 use super::UsbIdentity;
 use kb_protocol::aa::effect::{self, AaEffect, EffectColor};
@@ -47,6 +49,10 @@ impl<'de> Deserialize<'de> for Hex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
     pub rom_size: u8,
+    /// Byte 1 ([`DeviceInfo::macro_space_flag`]); 0 in backups taken
+    /// before it was recorded, as on firmware 769.
+    #[serde(default)]
+    pub macro_space_flag: u8,
     pub macro_space_size: u16,
     pub vid: u16,
     pub pid: u16,
@@ -75,6 +81,7 @@ impl From<DeviceInfo> for DeviceRecord {
     fn from(i: DeviceInfo) -> Self {
         Self {
             rom_size: i.rom_size,
+            macro_space_flag: i.macro_space_flag,
             macro_space_size: i.macro_space_size,
             vid: i.vid,
             pid: i.pid,
@@ -204,13 +211,13 @@ impl AaSnapshot {
     }
 }
 
-/// Highest macro address the driver reads: the memory the keyboard reports,
-/// at least the table and the 512 bytes AJAZZ's WebHID driver writes, at
-/// most the three pages of macro memory ([`macros::AREA_LEN`]). Writes
-/// stay within [`macros::capacity`].
+/// Highest macro address the driver reads, and the end of the memory a
+/// macro write may reach ([`macros::area`]): what the keyboard reports
+/// where it vouches for it (and on firmware 769), else the table and the
+/// 512 bytes AJAZZ's WebHID driver writes. A block past it is a reason not
+/// to write ([`check`]), so reads, the gate and writes agree on one memory.
 pub(crate) fn macro_limit(info: &DeviceInfo) -> u64 {
-    let reported = usize::from(info.macro_space_size).max(macros::TABLE_LEN + macros::CAPACITY);
-    reported.min(macros::AREA_LEN) as u64
+    macros::area(info) as u64
 }
 
 /// Whether a block of `len` bytes at `addr` lies inside the macro memory
@@ -279,6 +286,11 @@ pub enum Reason {
         got: u16,
         usb: u16,
     },
+    /// Byte 32 of the device information is not 0 on a firmware other than
+    /// 769: the keyboard waits for a firmware update.
+    FirmwareStatus {
+        status: u8,
+    },
     /// A keymap slot holds a page this driver does not know.
     UnknownPage {
         layer: &'static str,
@@ -329,6 +341,7 @@ impl Reason {
             Self::VendorId { .. } => "vendor-id",
             Self::ProductId { .. } => "product-id",
             Self::Version { .. } => "version",
+            Self::FirmwareStatus { .. } => "firmware-status",
             Self::UnknownPage { .. } => "unknown-page",
             Self::EffectMode { .. } => "effect-mode",
             Self::EffectLevels { .. } => "effect-levels",
@@ -352,6 +365,11 @@ impl std::fmt::Display for Reason {
             Self::Version { got, usb } => {
                 write!(f, "firmware version {got:04X}, but the USB device reports {usb:04X}")
             }
+            Self::FirmwareStatus { status } => write!(
+                f,
+                "the keyboard says it is waiting for a firmware update (device information byte 32 is {status}, \
+                 not 0); AJAZZ's own software stops there too and offers the update"
+            ),
             Self::UnknownPage { layer, slot, page } => {
                 write!(f, "{layer} slot {slot}: unknown entry page 0x{page:02X}")
             }
@@ -426,6 +444,10 @@ pub fn check_reasons(s: &AaSnapshot, usb: UsbIdentity) -> Vec<Reason> {
     }
     if i.version != usb.release {
         why.push(Reason::Version { got: i.version, usb: usb.release });
+    }
+    // 769's byte 32 is a fixed 0 of its flash (§F.7): no field there.
+    if i.firmware_status != 0 && !i.is_firmware_769() {
+        why.push(Reason::FirmwareStatus { status: i.firmware_status });
     }
 
     for (layer, table) in [("base layer", &s.keymap), ("Fn layer", &s.fn_keymap), ("factory Fn layer", &s.default_fn)] {

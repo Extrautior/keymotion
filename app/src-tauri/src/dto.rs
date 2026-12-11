@@ -466,7 +466,9 @@ pub struct DeviceReport {
     /// Battery level (%).
     pub battery: Option<u8>,
     pub charge: Option<ChargeState>,
-    /// Frames its screen takes (the "AA" `tftMaxFrames`).
+    /// Frames an upload to its screen may hold: the "AA" `tftMaxFrames`,
+    /// at most 140; 1 (a still picture) when a firmware other than 769
+    /// reports none.
     pub screen_max_frames: Option<u32>,
 }
 
@@ -647,7 +649,8 @@ mod tests {
 
     #[test]
     fn a_receiver_does_not_hide_a_connected_bluetooth_keyboard() {
-        let receiver = collection(0xFEFE, 0xFF60, Bus::Usb);
+        let receiver =
+            HidInterface { product: Some("AJAZZ AK980 PRO 2.4G".into()), ..collection(0xFEFE, 0xFF60, Bus::Usb) };
         let bluetooth = collection(0xFEFE, 0x0001, Bus::Bluetooth);
         let peer = |connected| BlePeer {
             name: "AK980 PRO-1".into(),

@@ -1,4 +1,4 @@
-// What the app shows while no keyboard is connected: the model it supports,
+// What the app shows while no keyboard is connected: the models it supports,
 // where the list of keyboards lives, and a stand-in keyboard for the pages
 // that work without one (tools and the screen library).
 
@@ -9,9 +9,17 @@ import type { Locale } from "./i18n/locales";
 // Generated from Rust by `cargo test` (dto.rs export_mock_geometry).
 import ak980Geometry from "../bindings/geometry-ajazz-ak980-pro.json";
 
-/** The keyboard the app supports today (site: help/keyboards). */
+/** The keyboard the app supports today (site: help/keyboards), the one the
+ *  stand-in below is and whose new firmware has a card of its own. */
 export const SUPPORTED_MODEL = "AJAZZ AK980 PRO";
 export const SUPPORTED_MODEL_ID = "ajazz-ak980-pro";
+
+/** Every keyboard the Welcome page names (site: help/keyboards); `beta`:
+ *  support for it is new and still being tested. */
+export const SUPPORTED_MODELS: readonly { id: string; name: string; beta: boolean }[] = [
+  { id: SUPPORTED_MODEL_ID, name: SUPPORTED_MODEL, beta: false },
+  { id: "ajazz-ak980-v2-pro", name: "AJAZZ AK980 V2 PRO", beta: true },
+];
 
 /** The project's documentation site (site/, published from main). */
 export const DOCS_URL = "https://cebersaban44-rgb.github.io/keymotion/";

@@ -956,6 +956,7 @@ mod tests {
         assert_eq!(max(None), 140);
         assert_eq!(max(Some(&report(Some(120)))), 120);
         assert_eq!(max(Some(&report(Some(142)))), 140, "never above the app's limit");
+        assert_eq!(max(Some(&report(Some(1)))), 1, "an untried firmware without a limit: a still picture");
         assert_eq!(family::limits(Protocol::AjazzAa, None).macro_budget, crate::dto::MacroBudgetRule::Aa512);
     }
 
@@ -970,6 +971,9 @@ mod tests {
         assert!(family::known_record("ajazz-ak980-pro.aa"));
         assert_eq!(family::protocol_of_record("ajazz-ak980-pro.aa"), Some(Protocol::AjazzAa));
         assert!(!family::known_record("unknown-model.aa"));
+        // The AK980 V2 PRO speaks only "AA": no "04 xx" record.
+        assert_eq!(family::protocol_of_record("ajazz-ak980-v2-pro.aa"), Some(Protocol::AjazzAa));
+        assert!(!family::known_record("ajazz-ak980-v2-pro"));
         // The same rule kb_core detects keyboards with.
         let iface = kb_transport::hid::HidInterface {
             vid: 0x0C45,

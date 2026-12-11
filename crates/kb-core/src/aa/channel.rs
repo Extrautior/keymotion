@@ -89,4 +89,19 @@ mod tests {
             assert!(matches!(check_descriptor(&hex(desc), role, ch), Err(AaError::Channel(_))), "{role:?}");
         }
     }
+
+    // An AK980 V2 PRO (0C45:8802, issue #221): FF67's input and output
+    // usages are swapped against 769's, the report sizes are the same.
+    const V2PRO_FF67: &str = "06 67 FF 09 61 A1 01 09 63 15 00 26 FF 00 75 08 95 40 81 02 09 64 15 00 26 FF 00 75 08 \
+                              96 08 10 91 02 09 62 15 00 26 FF 00 75 08 95 40 B1 02 C0";
+
+    #[test]
+    fn the_v2_pro_screen_collection_opens_with_the_same_limit() {
+        assert!(check_descriptor(&hex(V2PRO_FF67), InterfaceRole::Display, Channel::Display).is_ok());
+        assert_eq!(kb_transport::descriptor::output_limit(&hex(V2PRO_FF67)), Channel::Display.wire_len());
+        assert!(matches!(
+            check_descriptor(&hex(V2PRO_FF67), InterfaceRole::Command, Channel::Command),
+            Err(AaError::Channel(_))
+        ));
+    }
 }

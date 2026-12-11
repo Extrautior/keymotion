@@ -85,6 +85,7 @@ export const SAME_IN_EVERY_LANGUAGE = new Set([
   "calendar.placeholder.apple",
   "calendar.placeholder.other",
   "model.ajazz-ak980-pro",
+  "model.ajazz-ak980-v2-pro",
   "games.source.steam",
   "games.source.epic",
   "games.source.gog",

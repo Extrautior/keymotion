@@ -25,6 +25,7 @@ import {
 } from "./lib/ipc";
 import { follow } from "./lib/follow";
 import { useGuideFollow } from "./lib/aaGuide";
+import { looksLikeReceiver } from "./lib/newFirmware";
 import { useUnsupported } from "./lib/report";
 import { useUnsaved } from "./lib/unsaved";
 import { connectionKey, modelNames, tNow, useT, type MessageKey } from "./lib/i18n";
@@ -203,15 +204,25 @@ function useTray() {
   const requestProfile = useApp((s) => s.requestProfile);
   // A keyboard Keymotion can't drive yet (an AK980 PRO on an AJAZZ firmware
   // it doesn't know, or another model): the menu says why no keyboard shows.
+  // Only 2.4 GHz receivers: to connect the keyboard's cable.
   const unsupported = useUnsupported();
   const newFirmware = unsupported.newFirmware.length > 0;
   const otherKeyboard = unsupported.list.length > 0;
+  const receiverOnly = otherKeyboard && unsupported.list.every(looksLikeReceiver);
   useEffect(() => {
     // Templates go as they are: the backend fills in {min}, {n}, ….
     setTrayTexts({
       locale,
       open: tNow("tray.open"),
-      noKeyboard: tNow(newFirmware ? "newfw.tray" : otherKeyboard ? "unsupported.tray" : "tray.noKeyboard"),
+      noKeyboard: tNow(
+        newFirmware
+          ? "newfw.tray"
+          : receiverOnly
+            ? "unsupported.receiver.sub"
+            : otherKeyboard
+              ? "unsupported.tray"
+              : "tray.noKeyboard",
+      ),
       battery: tNow("tray.battery"),
       connUsb: tNow(connectionKey("usb")),
       connDongle: tNow(connectionKey("dongle")),
@@ -258,7 +269,7 @@ function useTray() {
       noticeWhatsNew: tNow("update.whatsNew"),
       modelNames: modelNames(),
     }).catch(console.error);
-  }, [locale, newFirmware, otherKeyboard]);
+  }, [locale, newFirmware, otherKeyboard, receiverOnly]);
   useEffect(() => {
     let alive = true;
     const offs: (() => void)[] = [];
@@ -428,7 +439,7 @@ export default function App() {
             </motion.div>
           </AnimatePresence>
         </main>
-        {/* The 3.01 test guide, beside every page while it is open. */}
+        {/* The test guide of an "AA" keyboard, beside every page while it is open. */}
         <GuidePanel />
       </div>
       <ScreenUploadToast />

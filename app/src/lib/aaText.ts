@@ -1,8 +1,8 @@
 // What the app says about a keyboard of AJAZZ's "AA" family (the AK980 PRO
-// on firmware 3.01, "769"), worked out from the backend's English texts:
-// the sections a restore wrote, why it left a key as it was, and what the
-// read-only and live-lights notices say. The words for the user are in the
-// dictionaries (lib/i18n); this file only tells which.
+// on firmware 3.01, "769"; the AK980 V2 PRO), worked out from the backend's
+// English texts: the sections a restore wrote, why it left a key as it was,
+// and what the read-only and live-lights notices say. The words for the user
+// are in the dictionaries (lib/i18n); this file only tells which.
 //
 // No imports: tools/aa-ui.test.mjs runs this file in Node.
 

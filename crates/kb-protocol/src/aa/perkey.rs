@@ -10,7 +10,8 @@
 //! rest dark); a board never programmed may read all `FF`. Both are normal.
 //!
 //! Every write sends all 128 entries with their index in front: the keys'
-//! colours, and black where no key is ([`blank`], [`set`]). The table
+//! colours, and where no key is the colour bytes the keyboard held there
+//! ([`blank`], [`set`], [`keep_other_slots`]). The table
 //! shows in effect modes 20, 21 and 128, while the effect colour is the
 //! custom one (every effect write makes it so; a colour picked with the
 //! keyboard's Fn keys shows the keyboard's own painted tables instead).
@@ -78,6 +79,27 @@ pub fn well_formed(table: &[u8]) -> [u8; LEN] {
     t
 }
 
+/// Give every slot of `table` that is no key (`is_key` false) the colour
+/// bytes `read` holds there, the table as just read from the keyboard;
+/// byte 0 stays the slot's own index. AJAZZ's WebHID driver writes the
+/// table back from what it read (8802 notes §3.5), and a sibling of the
+/// 0x88xx group (NUT87) keeps `AA 55` in bytes 510–511, slot 127's last
+/// two, like a "written" flag: a black slot 127 would wipe it. An entry of
+/// erased flash (`FF FF FF FF`: never programmed, or a write that stopped
+/// part-way) holds nothing to keep: `table`'s entry stays (black in one
+/// built from [`blank`]).
+pub fn keep_other_slots(table: &mut [u8], read: &[u8], is_key: impl Fn(u8) -> bool) {
+    if read.len() != LEN {
+        return;
+    }
+    for slot in (0..SLOTS as u8).filter(|&s| !is_key(s)) {
+        let at = usize::from(slot) * 4;
+        if read[at..at + 4] != [0xFF; 4] {
+            set(table, slot, get(read, slot));
+        }
+    }
+}
+
 /// The `[i R G B]` entries of a table or a `33` reply, by the index byte
 /// each carries.
 pub fn entries(table: &[u8]) -> impl Iterator<Item = (u8, Rgb)> + '_ {
@@ -125,5 +147,37 @@ mod tests {
         set(&mut t, 10, [1, 2, 3]);
         assert_eq!(&well_formed(&t)[40..44], &[10, 1, 2, 3]);
         assert!(!is_well_formed(&t[..508]));
+    }
+
+    #[test]
+    fn slots_without_a_key_keep_the_colour_bytes_read() {
+        // As read: a colour behind a wrong tag on slot 99, the knob's slot
+        // 13 lit, `AA 55` in bytes 510–511 behind a 00 tag, slot 120 erased.
+        let mut read = blank();
+        set(&mut read, 99, [9, 9, 9]);
+        read[99 * 4] = 0;
+        set(&mut read, 13, [7, 7, 7]);
+        read[508..].copy_from_slice(&[0x00, 0x00, 0xAA, 0x55]);
+        read[120 * 4..120 * 4 + 4].copy_from_slice(&[0xFF; 4]);
+        set(&mut read, 76, [1, 2, 3]);
+        let keys = [0u8, 76];
+        let mut t = blank();
+        set(&mut t, 0, [0, 0xFF, 0]);
+        keep_other_slots(&mut t, &read, |s| keys.contains(&s));
+        // The keys keep the colours given, the rest what the keyboard held,
+        // each entry with its own index.
+        assert_eq!((&t[..4], &t[76 * 4..76 * 4 + 4]), (&[0, 0, 0xFF, 0][..], &[76, 0, 0, 0][..]));
+        assert_eq!(&t[99 * 4..99 * 4 + 4], &[99, 9, 9, 9]);
+        assert_eq!(&t[13 * 4..13 * 4 + 4], &[13, 7, 7, 7]);
+        assert_eq!(&t[508..], &[127, 0x00, 0xAA, 0x55], "the tail bytes survive");
+        assert_eq!(&t[120 * 4..120 * 4 + 4], &[120, 0, 0, 0], "erased flash goes black");
+        assert!(is_well_formed(&t));
+        // A table of all 00 (flashed) gives `blank`; a short read nothing.
+        let mut z = blank();
+        keep_other_slots(&mut z, &[0u8; LEN], |s| keys.contains(&s));
+        assert_eq!(z, blank());
+        let mut short = blank();
+        keep_other_slots(&mut short, &read[..508], |_| false);
+        assert_eq!(short, blank());
     }
 }

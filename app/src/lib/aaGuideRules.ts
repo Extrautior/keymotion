@@ -1,9 +1,11 @@
-// The test guide for a keyboard of AJAZZ's "AA" family on the cable (the
-// AK980 PRO on firmware 3.01, "769"): an optional walk through what
-// Keymotion does with it, for owners who want to tell us how it works.
-// This file holds its rules: the steps, when the invitation on the
-// Overview shows, the progress kept on this computer, the checks Keymotion
-// makes itself, and the text shared with the developers. The store and
+// The test guide for a keyboard of AJAZZ's "AA" family on the cable, on a
+// firmware no one has tried with Keymotion yet (the AK980 PRO on 3.01,
+// "769"; the AK980 V2 PRO on 1.29): an optional walk through what Keymotion
+// does with it, for owners who want to tell us how it works. It starts with
+// the backup and the read, before anything is saved. This file holds its
+// rules: the steps, when the invitation on the Overview shows, the progress
+// kept on this computer (each keyboard's apart), the checks Keymotion makes
+// itself, and the text shared with the developers. The store and
 // the side panel are in lib/aaGuide.ts and components/TestGuide.tsx; the
 // words for the user are in the dictionaries (lib/i18n).
 //
@@ -76,9 +78,9 @@ export const SHARED_MAX = 12_000;
  *  on this firmware, and another firmware starts afresh. */
 export interface GuideKeyboard {
   modelId: string;
-  /** Its name, for the shared text ("AJAZZ AK980 PRO"). */
+  /** Its name, for the shared text ("AJAZZ AK980 V2 PRO"). */
   model: string;
-  /** As the keyboard reports it ("3.01"). */
+  /** As the keyboard reports it ("1.29"). */
   firmware: string;
 }
 
@@ -154,11 +156,109 @@ export function parseProgress(raw: unknown): GuideProgress {
   return p;
 }
 
+// --------------------------------------------------------- each keyboard
+
+/** Every keyboard's progress, kept on this computer: someone with two "AA"
+ *  keyboards (an AK980 PRO and an AK980 V2 PRO) keeps each one's answers,
+ *  and shares each one's results apart. */
+export interface GuideBook {
+  /** The model the guide follows: the last "AA" keyboard met on the cable;
+   *  `null` before the guide met one. */
+  current: string | null;
+  /** Each model's progress, by model id; the one from before any keyboard
+   *  was met under "". */
+  byModel: Record<string, GuideProgress>;
+}
+
+const NO_MODEL = "";
+/** A model id as the model files write them ("ajazz-ak980-v2-pro"). */
+const MODEL_ID = /^[a-z0-9][a-z0-9.-]*$/;
+
+const kept = (b: GuideBook, id: string): GuideProgress | undefined => (Object.hasOwn(b.byModel, id) ? b.byModel[id] : undefined);
+
+export function emptyBook(): GuideBook {
+  return { current: null, byModel: {} };
+}
+
+/** The progress the guide shows: the current model's. */
+export function currentProgress(b: GuideBook): GuideProgress {
+  return kept(b, b.current ?? NO_MODEL) ?? emptyProgress();
+}
+
+/** `b` with the current model's progress now `p`. */
+export function withCurrent(b: GuideBook, p: GuideProgress): GuideBook {
+  return { ...b, byModel: { ...b.byModel, [b.current ?? NO_MODEL]: p } };
+}
+
+/** `b` for the "AA" keyboard on the cable now (`kb`): its model's own
+ *  progress (`progressFor`: another firmware starts afresh), the other
+ *  models' left as they are. A model met for the first time takes the
+ *  progress from before any keyboard was met, or starts afresh with
+ *  "Don't show again" kept if the user answered it for another keyboard.
+ *  The same `b` when nothing changed. */
+export function bookFor(b: GuideBook, kb: GuideKeyboard): GuideBook {
+  const own = kept(b, kb.modelId);
+  const loose = kept(b, NO_MODEL);
+  const byModel = { ...b.byModel };
+  let p: GuideProgress;
+  if (own) {
+    p = progressFor(own, kb);
+  } else if (loose) {
+    p = progressFor(loose, kb);
+    delete byModel[NO_MODEL];
+  } else {
+    p = { ...emptyProgress(), never: Object.values(b.byModel).some((x) => x.never), keyboard: kb };
+  }
+  if (p === own && b.current === kb.modelId) return b;
+  byModel[kb.modelId] = p;
+  return { current: kb.modelId, byModel };
+}
+
+/** Every keyboard's progress read back from storage. A progress kept by
+ *  Keymotion 1.3 (one keyboard's) becomes that keyboard's. Anything that
+ *  doesn't fit is left out: a progress not under its own keyboard's model,
+ *  a damaged value (a fresh start, never an error). */
+export function parseBook(raw: unknown): GuideBook {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyBook();
+  const r = raw as Record<string, unknown>;
+  if (!("byModel" in r)) {
+    const p = parseProgress(raw);
+    const id = p.keyboard?.modelId ?? NO_MODEL;
+    if (id !== NO_MODEL && !MODEL_ID.test(id)) return emptyBook();
+    return { current: p.keyboard ? id : null, byModel: { [id]: p } };
+  }
+  const book = emptyBook();
+  const all = r.byModel && typeof r.byModel === "object" ? Object.entries(r.byModel as Record<string, unknown>) : [];
+  for (const [id, v] of all) {
+    const p = parseProgress(v);
+    const fits = id === NO_MODEL ? p.keyboard === null : MODEL_ID.test(id) && p.keyboard?.modelId === id;
+    if (fits) book.byModel[id] = p;
+  }
+  if (typeof r.current === "string" && r.current !== NO_MODEL && kept(book, r.current)) book.current = r.current;
+  return book;
+}
+
 // ------------------------------------------------------------ invitation
+
+/** What `guideOffered` looks at (`KeyboardInfo`). */
+export interface GuideKeyboardInfo {
+  protocol: string;
+  connection: string;
+  modes: readonly { connection: string; verified: boolean }[];
+}
+
+/** The keyboards the guide is for: one of AJAZZ's "AA" family on the
+ *  cable, in a mode its model file doesn't mark as tried on a keyboard
+ *  (every "AA" mode today: the AK980 PRO on 3.01, the AK980 V2 PRO on
+ *  1.29). Any of them, not one model: the words come from the keyboard. */
+export function guideOffered(kb: GuideKeyboardInfo | null | undefined): boolean {
+  if (kb?.protocol !== "ajazz-aa" || kb.connection !== "usb") return false;
+  return !kb.modes.some((m) => m.connection === "usb" && m.verified);
+}
 
 /** What the invitation looks at besides the progress. */
 export interface InviteFacts {
-  /** The keyboard the UI shows is of the "AA" family, on the cable. */
+  /** The keyboard the UI shows is one the guide is for (`guideOffered`). */
   aaOnCable: boolean;
   /** Keymotion can write to it (read, sane, backed up). */
   writable: boolean;

@@ -11,6 +11,7 @@
 //! The image comes from the "04 xx" family's validated
 //! [`ScreenAnimation`] (1–140 frames, 240×135, delays 1–254).
 
+use super::info::DeviceInfo;
 use crate::sonix::screen::{ScreenAnimation, FRAME_BYTES};
 
 /// Blob bytes in one packet.
@@ -36,11 +37,21 @@ pub const ACK: [u8; 4] = [0x55, 0x41, 0x00, 0x01];
 /// ~300 ms; AJAZZ's WebHID driver waits 2 s).
 pub const ACK_TIMEOUT_MS: u32 = 2000;
 
-/// Frames the keyboard may take: its `tft_max_frames` (0 = not reported →
-/// 140), never more than 140.
-pub fn frame_limit(tft_max_frames: u16) -> usize {
-    match usize::from(tft_max_frames) {
-        0 => MAX_FRAMES,
+/// Frames an upload may hold on an untried firmware that reports no frame
+/// limit: a still picture.
+pub const UNKNOWN_LIMIT_FRAMES: usize = 1;
+
+/// Frames an upload may hold: the keyboard's `tft_max_frames`, never more
+/// than 140. A limit of 0 is not reported: firmware 769 always fills in
+/// its 146, so there 0 keeps the 140 it always had; on any other firmware
+/// the limit is unknown, and only a still picture goes
+/// ([`UNKNOWN_LIMIT_FRAMES`]). AJAZZ's driver asks before going past the
+/// limit (8802 notes §3.2), and a sibling board's menu graphics were
+/// destroyed past its own.
+pub fn frame_limit(info: &DeviceInfo) -> usize {
+    match usize::from(info.tft_max_frames) {
+        0 if info.is_firmware_769() => MAX_FRAMES,
+        0 => UNKNOWN_LIMIT_FRAMES,
         n => n.min(MAX_FRAMES),
     }
 }
@@ -129,8 +140,22 @@ mod tests {
 
     #[test]
     fn frame_limits() {
-        assert_eq!(frame_limit(0), 140, "not reported");
-        assert_eq!(frame_limit(142), 140);
-        assert_eq!(frame_limit(24), 24);
+        let device = |pid: u16, version: u16, frames: u16| {
+            let mut d = [0u8; crate::aa::info::LEN];
+            d[6..8].copy_from_slice(&pid.to_le_bytes());
+            d[8..10].copy_from_slice(&version.to_le_bytes());
+            d[22..24].copy_from_slice(&frames.to_le_bytes());
+            DeviceInfo::parse(&d).unwrap()
+        };
+        // What the keyboard reports, never past 140.
+        for (pid, version) in [(0x8039u16, 0x0301u16), (0x8802, 0x0129)] {
+            assert_eq!(frame_limit(&device(pid, version, 146)), 140);
+            assert_eq!(frame_limit(&device(pid, version, 142)), 140);
+            assert_eq!(frame_limit(&device(pid, version, 24)), 24);
+        }
+        // Not reported: 769 as before, anything else a still picture.
+        assert_eq!(frame_limit(&device(0x8039, 0x0301, 0)), 140);
+        assert_eq!(frame_limit(&device(0x8802, 0x0129, 0)), UNKNOWN_LIMIT_FRAMES);
+        assert_eq!(frame_limit(&device(0x8039, 0x0302, 0)), 1, "a patched 769 is not the firmware read");
     }
 }

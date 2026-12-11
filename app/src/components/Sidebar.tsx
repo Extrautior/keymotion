@@ -29,6 +29,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } 
 import type { Feature } from "../bindings/Feature";
 import { connectionKey, modelTitle, percent, useT, type MessageKey } from "../lib/i18n";
 import { fmtClock, phaseColor, remainingNow, usePomodoro } from "../lib/pomodoro";
+import { looksLikeReceiver } from "../lib/newFirmware";
 import { SUPPORTED_MODEL, SUPPORTED_MODEL_ID } from "../lib/offline";
 import { useUnsupported } from "../lib/report";
 import { useActiveKeyboard, useApp, useNarrowWindow, type PageId } from "../lib/store";
@@ -187,9 +188,13 @@ export function Sidebar() {
 
   // A keyboard is there that Keymotion can't drive yet (an AK980 PRO on an
   // AJAZZ firmware it doesn't know, or another model): say so rather than
-  // "Waiting for a keyboard".
+  // "Waiting for a keyboard". A 2.4 GHz receiver: connect the keyboard's
+  // cable instead.
   const newFirmware = !kb && unsupported.newFirmware.length > 0;
-  const other = kb || newFirmware ? null : (unsupported.others[0] ?? null);
+  // A keyboard Keymotion can't drive says more than a receiver beside it.
+  const other = kb || newFirmware
+    ? null
+    : (unsupported.others.find((o) => !looksLikeReceiver(o)) ?? unsupported.others[0] ?? null);
   const deviceTitle = kb
     ? modelTitle(t, kb.modelId, kb.modelName)
     : newFirmware
@@ -202,7 +207,7 @@ export function Sidebar() {
     : newFirmware
       ? t("newfw.sub")
       : other
-        ? t("unsupported.sub")
+        ? t(looksLikeReceiver(other) ? "unsupported.receiver.sub" : "unsupported.sub")
         : t("device.none.sub");
   // Not green for the receiver alone: only once the keyboard behind it
   // answered.

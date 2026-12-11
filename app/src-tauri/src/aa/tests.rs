@@ -167,7 +167,7 @@ fn every_write_goes_through_the_arm() {
     let report = d.device_info().unwrap().expect("a report");
     assert_eq!(report.battery, Some(100));
     assert_eq!(report.charge, None, "charge status 2 means nothing sure");
-    assert_eq!(report.screen_max_frames, Some(146), "firmware 769's own frame limit");
+    assert_eq!(report.screen_max_frames, Some(140), "firmware 769's own 146, kept to the app's 140");
 
     // The screen, over its own channel, with progress.
     let anim = ScreenAnimation::still(screen::test_pattern());
@@ -675,10 +675,17 @@ fn the_device_information_reports_what_is_known() {
     raw[..kb_protocol::aa::info::FIRMWARE_769_CABLE.len()].copy_from_slice(&kb_protocol::aa::info::FIRMWARE_769_CABLE);
     let i = DeviceInfo::parse(&raw).unwrap();
     let r = device_report(&i);
-    assert_eq!((r.battery, r.charge, r.screen_max_frames), (Some(100), None, None));
+    // No frame limit in the shared part of 769's reply: the app's 140.
+    assert_eq!((r.battery, r.charge, r.screen_max_frames), (Some(100), None, Some(140)));
     let charging = DeviceInfo { charge_status: 1, battery_level: 40, tft_max_frames: 120, ..i };
     let r = device_report(&charging);
     assert_eq!((r.battery, r.charge, r.screen_max_frames), (Some(40), Some(ChargeState::Charging), Some(120)));
+    // An untried firmware that reports no limit: a still picture only; one
+    // that does: its own.
+    let v2 = DeviceInfo { pid: 0x8802, version: 0x0129, ..i };
+    assert_eq!(device_report(&v2).screen_max_frames, Some(1));
+    assert_eq!(device_report(&DeviceInfo { tft_max_frames: 146, ..v2 }).screen_max_frames, Some(140));
+    assert_eq!(device_report(&DeviceInfo { tft_max_frames: 30, ..v2 }).screen_max_frames, Some(30));
     assert_eq!(device_report(&DeviceInfo { battery_level: 0xFF, ..i }).battery, None);
     // No "waiting for an update" field on firmware 769: the byte changes
     // nothing.
