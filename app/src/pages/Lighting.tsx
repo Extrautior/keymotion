@@ -7,6 +7,7 @@ import {
   MousePointer2,
   PaintBucket,
   Paintbrush,
+  Radio,
   RotateCcw,
   Sparkles,
   Usb,
@@ -60,6 +61,9 @@ export function Lighting({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const { tab, setTab } = useLighting();
   const usb = kb.connection === "usb" && kb.hasCommandChannel;
+  // Behind the 2.4 GHz receiver an effect can be saved; per-key designs,
+  // previews and the mirror need the cable.
+  const wireless = kb.connection === "dongle" && kb.features.includes("lighting");
   const mirror = useMirror(usb && tab === "effects", kb.protocol);
   const perKey = useLighting((s) => s.perKey);
   // The gauges draw the keys while on: the saved lighting does not show.
@@ -85,8 +89,11 @@ export function Lighting({ kb }: { kb: KeyboardInfo }) {
         />
       </header>
 
-      {!usb && (
+      {!usb && !wireless && (
         <InfoBar tone="warn" icon={<Usb size={20} strokeWidth={1.6} />} title={t("light.needsUsb")} data="usb" />
+      )}
+      {wireless && (
+        <InfoBar icon={<Radio size={20} strokeWidth={1.6} />} title={t("light.wireless")} data="wireless" />
       )}
       <KeyboardNotices kb={kb} />
       <LiveLightsNotice />
@@ -116,9 +123,9 @@ export function Lighting({ kb }: { kb: KeyboardInfo }) {
       )}
 
       {tab === "effects" ? (
-        <EffectsTab key="effects" kb={kb} usb={usb} mirror={mirror} />
+        <EffectsTab key="effects" kb={kb} usb={usb || wireless} mirror={mirror} />
       ) : (
-        <PerKeyTab key="per-key" kb={kb} usb={usb} perKey={perKey} />
+        <PerKeyTab key="per-key" kb={kb} usb={usb} canSave={usb || wireless} perKey={perKey} />
       )}
     </div>
   );
@@ -354,7 +361,9 @@ function EffectsTab({ kb, usb, mirror }: { kb: KeyboardInfo; usb: boolean; mirro
 /** One empty list, so a keyboard without geometry keeps the memos below stable. */
 const NO_KEYS: readonly KeyGeo[] = [];
 
-function PerKeyTab({ kb, usb, perKey }: { kb: KeyboardInfo; usb: boolean; perKey: ColorMap }) {
+// `usb`: the live preview needs the cable; `canSave`: the design itself also
+// saves through the 2.4 GHz receiver.
+function PerKeyTab({ kb, usb, canSave, perKey }: { kb: KeyboardInfo; usb: boolean; canSave: boolean; perKey: ColorMap }) {
   const t = useT();
   const {
     brush,
@@ -594,7 +603,7 @@ function PerKeyTab({ kb, usb, perKey }: { kb: KeyboardInfo; usb: boolean; perKey
         }
         changes={changes}
         blocked={blocked}
-        canSave={usb}
+        canSave={canSave}
         onSave={savePerKeyDraft}
         onRevert={savedPerKey ? revertPerKey : undefined}
       />

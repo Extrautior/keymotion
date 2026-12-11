@@ -39,8 +39,8 @@ use crate::dto::{
     LedColor, UnsupportedKeyboard,
 };
 use crate::settings::{
-    self, ClockSettings, FixedMacro, Keymaps, MacroRecord, StoredKeymap, StoredLayer, StoredMacro, StoredMacros,
-    StoredStep,
+    self, ClockSettings, FixedMacro, KeyboardSettingsRecord, KeyboardSettingsSource, KeyboardSettingsValues, Keymaps,
+    MacroRecord, StoredKeyboardSettings, StoredKeymap, StoredLayer, StoredMacro, StoredMacros, StoredStep,
 };
 use kb_core::aa::{AaEffect, EffectColor};
 use kb_core::color::LedCalibration;
@@ -50,7 +50,7 @@ use kb_devices::{ConnectionKind, ModeSpec, Model, Protocol};
 use kb_protocol::sonix::keymap::{KeyAction, Layer};
 use kb_protocol::sonix::screen::ScreenAnimation;
 use kb_protocol::sonix::{EffectSettings, Rgb};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -86,9 +86,21 @@ const SCREEN_PROGRESS_EVERY: Duration = Duration::from_millis(150);
 /// Error when a request needs the cable. English, like every backend error;
 /// the UI shows its own text for it (lib/errors.ts).
 const NO_USB: &str = "no keyboard on the USB cable";
+/// No record of the layer from this app: over 2.4 GHz the keyboard cannot
+/// report its current key mapping (there is no read-back). The user can
+/// confirm the factory layout instead (`Request::AssumeFactoryKeymap`).
+pub const ERR_NEEDS_CABLE_ONCE: &str =
+    "connect the USB cable once: over 2.4 GHz the keyboard's current key mapping cannot be read";
+/// Up to this many changed keys are sent one key frame each; more sends the
+/// whole layer with the verified `10`/`12` pages instead.
+pub const WIRELESS_KEY_LIMIT: usize = 16;
 /// A keyboard backup that is not of the keyboard on the cable (another
 /// keyboard, another firmware, or none there).
 pub const ERR_BACKUP_OTHER_KEYBOARD: &str = "the backup is not of the keyboard on the USB cable";
+/// The keyboard's own options have no verified cable frame yet: only the
+/// 2.4 GHz receiver's `07 10` is known. The UI maps this text.
+pub const ERR_SETTINGS_CABLE: &str =
+    "keyboard settings over the USB cable are not verified yet; use the 2.4 GHz receiver";
 /// [`DeviceHandle::call`] gave up waiting: the request may still run.
 pub const ERR_NO_ANSWER_IN_TIME: &str = "keyboard did not answer in time";
 
@@ -322,6 +334,9 @@ const CLOCK_SETTLE: Duration = Duration::from_secs(2);
 const CLOCK_SYNC_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const CLOCK_RETRY: Duration = Duration::from_secs(5);
 const CLOCK_ATTEMPTS: u8 = 3;
+/// Music over 2.4 GHz: at most this often (about 29 frames a second), so the
+/// stream is modest and never holds the actor for long.
+const MUSIC_EVERY: Duration = Duration::from_millis(34);
 
 pub type Reply<T> = Sender<Result<T, String>>;
 
@@ -343,8 +358,16 @@ pub enum Request {
     /// One background light layer (see [`LightLayer`]): streamed while no
     /// UI preview (`SetLive`) is set. `None` takes the layer away.
     SetLayer(LightLayer, Option<LiveFrame>),
+    /// Music-reactive lighting over the 2.4 GHz receiver: 21 column levels
+    /// (0–100) for the `0B 1C` frame, streamed at [`MUSIC_EVERY`]. RAM only:
+    /// never a flash write, never gated. `None` stops the stream.
+    SetMusic(Option<[u8; 21]>),
     /// A game wants the keyboard left alone (see `Actor::quiet`).
     SetQuiet(Quiet),
+    /// A game's session runs (quiet or not): background traffic to the
+    /// 2.4 GHz receiver (its battery reads) waits. Profile switches are not
+    /// held by it: they go through their own requests.
+    SetGameSession(bool),
     /// The game layer is what the user asked to try ("Try on the keyboard"
     /// on the Games page): it shows even while a game wants quiet.
     SetGameTried(bool),
@@ -380,6 +403,28 @@ pub enum Request {
         slots: Vec<Option<StoredMacro>>,
         base: Option<String>,
         reply: Reply<StoredMacros>,
+    },
+    /// Write the keyboard's own options (Fn switch, sleep, key response and
+    /// the three shortcut locks) over the 2.4 GHz receiver: one stored
+    /// write, all six together. Refused on the cable (its frame is not
+    /// verified yet). Replies with the updated record; it is recorded and
+    /// saved only after the keyboard's echo.
+    ApplyKeyboardSettings {
+        settings: KeyboardSettingsValues,
+        reply: Reply<StoredKeyboardSettings>,
+    },
+    /// Replace the app's stored keyboard options (a backup restore). Nothing
+    /// is sent to the keyboard: the record only.
+    RestoreKeyboardSettings {
+        settings: KeyboardSettingsRecord,
+        reply: Reply<()>,
+    },
+    /// The user confirmed the keyboard behind the 2.4 GHz receiver still has
+    /// its factory key layout: record both layers as all-default, without
+    /// reading or writing the keyboard. Replies with the model's new record,
+    /// after which the pending save can go.
+    AssumeFactoryKeymap {
+        reply: Reply<StoredKeymap>,
     },
     /// Describe an unsupported keyboard for a support request: its ids,
     /// names, collections and their report descriptors. Read-only: the
@@ -439,19 +484,24 @@ impl Request {
             | Self::SyncClock(_)
             | Self::ApplyKeymap { .. }
             | Self::ApplyMacros { .. }
+            | Self::ApplyKeyboardSettings { .. }
             | Self::DescribeUnsupported { .. }
             | Self::UploadScreen { .. }
             | Self::RestoreKeyboard { .. } => true,
             Self::Refresh
             | Self::SetLive(_)
             | Self::SetLayer(..)
+            | Self::SetMusic(_)
             | Self::SetQuiet(_)
+            | Self::SetGameSession(_)
             | Self::SetGameTried(_)
             | Self::SetAgentInQuiet(_)
             | Self::SetMirror(_)
             | Self::SetCalibration(_)
             | Self::ConfirmFirmware(_)
             | Self::SetClockAuto(..)
+            | Self::AssumeFactoryKeymap { .. }
+            | Self::RestoreKeyboardSettings { .. }
             | Self::WriteBlocked(_) => false,
         }
     }
@@ -711,6 +761,9 @@ pub struct Snapshot {
     pub keymaps: Keymaps,
     /// What the app last wrote to each model's macro memory.
     pub macros: MacroRecord,
+    /// The keyboard's own options this app last sent, per record id
+    /// (`keyboard-settings.json`).
+    pub keyboard_settings: KeyboardSettingsRecord,
     /// The untested firmware version ("1.07") the clock sync on connect
     /// waits on until the user says yes. Kept for a window that opens after
     /// the question went out (`firmware-unverified`).
@@ -1067,6 +1120,7 @@ pub fn spawn(
     let clock = config_dir.as_deref().map(settings::load_clock).unwrap_or_default();
     let keymaps = config_dir.as_deref().map(settings::load_keymaps).unwrap_or_default();
     let macros = config_dir.as_deref().map(settings::load_macros).unwrap_or_default();
+    let keyboard_settings = config_dir.as_deref().map(settings::load_keyboard_settings).unwrap_or_default();
     let snapshot = Arc::new(Mutex::new(Snapshot {
         keyboards: Vec::new(),
         unsupported: Vec::new(),
@@ -1074,6 +1128,7 @@ pub fn spawn(
         clock,
         keymaps: keymaps.clone(),
         macros: macros.clone(),
+        keyboard_settings,
         clock_waits_for: None,
         quiet: Quiet::Off,
         aa_diagnostics: Vec::new(),
@@ -1196,6 +1251,8 @@ struct Actor {
     clock: ClockSettings,
     keymaps: Keymaps,
     macros: MacroRecord,
+    /// The keyboard's own options this app last sent (no read-back).
+    keyboard_settings: KeyboardSettingsRecord,
     config_dir: Option<PathBuf>,
     /// When the next automatic clock sync is due, and attempts left.
     clock_due: Option<(Instant, u8)>,
@@ -1222,6 +1279,42 @@ struct Actor {
     /// The flash write in progress (shared with [`DeviceHandle`]).
     flash: FlashState,
     screen_hook: ScreenWriteHook,
+    /// The keyboard behind the 2.4 GHz receiver (its battery; receiver.rs).
+    receiver: crate::receiver::ReceiverSession,
+    /// A game's session runs (`Request::SetGameSession`).
+    gaming: bool,
+    /// The keyboard behind the receiver takes lighting effects.
+    rx_lighting: bool,
+    /// The keyboard behind the receiver takes per-key colours (the verified
+    /// `05 10 00 80` header and `14` pages).
+    rx_perkey: bool,
+    /// The keyboard behind the receiver takes the clock (`0C 10`).
+    rx_clock: bool,
+    /// The keyboard behind the receiver takes the music stream (`0B 1C`,
+    /// RAM only).
+    rx_music: bool,
+    /// The per-key colours (already calibrated) and brightness last stored
+    /// through the receiver; an identical save sends nothing.
+    rx_per_key: Option<(Vec<(u8, Rgb)>, u8)>,
+    /// The music column levels to stream over the receiver, and when the
+    /// next frame may go.
+    dongle_music: Option<[u8; 21]>,
+    next_music: Instant,
+    /// The keyboard behind the receiver takes key writes, on either layer
+    /// (the verified key frames).
+    rx_keymap: bool,
+    /// The keyboard behind the receiver takes whole macro uploads (the
+    /// verified `09` pages).
+    rx_macros: bool,
+    /// That keyboard, for its model and record id. The record id is the
+    /// model id in the "04 xx" family (`DetectedKeyboard::record_id`), the
+    /// same on the cable and behind the receiver, so one physical keyboard
+    /// keeps ONE record whichever way it is connected.
+    rx_keyboard: Option<UsbKeyboard>,
+    /// As [`Self::rx_keyboard`], for macro uploads (the model's record id).
+    rx_macro_keyboard: Option<UsbKeyboard>,
+    /// As [`Self::rx_keyboard`], for the keyboard options.
+    rx_settings_keyboard: Option<UsbKeyboard>,
 }
 
 impl Actor {
@@ -1235,6 +1328,7 @@ impl Actor {
         config_dir: Option<PathBuf>,
     ) -> Self {
         let now = Instant::now();
+        let keyboard_settings = config_dir.as_deref().map(settings::load_keyboard_settings).unwrap_or_default();
         Self {
             flash: FlashState::new(app.clone()),
             screen_hook: Box::new(|_: ScreenWriteStep<'_>| Ok(())),
@@ -1271,6 +1365,7 @@ impl Actor {
             clock,
             keymaps,
             macros,
+            keyboard_settings,
             config_dir,
             clock_due: None,
             clock_waits: false,
@@ -1282,6 +1377,20 @@ impl Actor {
             last_live: None,
             next_mirror: now,
             mirror_rest_until: None,
+            receiver: crate::receiver::ReceiverSession::default(),
+            gaming: false,
+            rx_lighting: false,
+            rx_perkey: false,
+            rx_clock: false,
+            rx_music: false,
+            rx_per_key: None,
+            dongle_music: None,
+            next_music: now,
+            rx_keymap: false,
+            rx_macros: false,
+            rx_keyboard: None,
+            rx_macro_keyboard: None,
+            rx_settings_keyboard: None,
         }
     }
 
@@ -1305,17 +1414,24 @@ impl Actor {
                 self.send_mirror();
                 self.next_mirror = Instant::now() + MIRROR_EVERY;
             }
+            if self.dongle_music.is_some() && now >= self.next_music {
+                self.send_music();
+                self.next_music = Instant::now() + MUSIC_EVERY;
+            }
             if self.driver_due().is_some_and(|due| now >= due) {
                 self.run_driver_due();
             }
             self.run_clock_due(now);
 
             if waiting.is_empty() {
-                let frames = if self.streaming() {
-                    Some(self.next_live)
-                } else {
-                    self.mirror.as_ref().map(|_| self.next_mirror)
-                };
+                let frames = [
+                    self.streaming().then_some(self.next_live),
+                    self.dongle_music.is_some().then_some(self.next_music),
+                    (self.mirror.is_some() && !self.streaming()).then_some(self.next_mirror),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
                 let wake = wake_at(self.next_enumerate, frames, self.clock_due.map(|(due, _)| due), self.quiet);
                 let wake = self.driver_due().map_or(wake, |due| wake.min(due));
                 let timeout = wake.saturating_duration_since(Instant::now());
@@ -1367,14 +1483,25 @@ impl Actor {
             Request::ApplyEffect(mut settings, reply) => {
                 let _write = self.flash.begin(FlashWrite::Settings);
                 settings.color = self.calibration.apply(settings.color);
-                let r = self.may_write().and_then(|()| self.with_command(|d| d.apply_effect(&settings)));
+                let r = if self.usb.is_none() && self.wired == 0 && self.rx_lighting && self.receiver.link().is_some() {
+                    // No keyboard on the cable: the one behind the receiver.
+                    self.apply_effect_wireless(&settings)
+                } else {
+                    self.may_write().and_then(|()| self.with_command(|d| d.apply_effect(&settings)))
+                };
                 let _ = reply.send(r);
             }
             Request::ApplyPerKey { colors, brightness, reply } => {
                 let _write = self.flash.begin(FlashWrite::Settings);
                 let cal = self.calibration;
                 let colors: Vec<(u8, Rgb)> = colors.into_iter().map(|(l, c)| (l, cal.apply(c))).collect();
-                let r = self.may_write().and_then(|()| self.with_command(|d| d.apply_per_key(colors, brightness)));
+                let r = if self.usb.is_none() && self.wired == 0 && self.rx_perkey && self.receiver.link().is_some() {
+                    // No keyboard on the cable: the one behind the receiver
+                    // takes the verified per-key pages.
+                    self.apply_per_key_wireless(colors, brightness)
+                } else {
+                    self.may_write().and_then(|()| self.with_command(|d| d.apply_per_key(colors, brightness)))
+                };
                 let _ = reply.send(r);
             }
             Request::SetLive(frame) => {
@@ -1416,6 +1543,19 @@ impl Actor {
                 }
                 if self.live.is_none() {
                     self.next_live = live_due(Instant::now(), self.last_live);
+                }
+            }
+            Request::SetMusic(frame) => {
+                if frame.is_some() != self.dongle_music.is_some() {
+                    tracing::debug!(on = frame.is_some(), "music stream over the receiver");
+                }
+                self.dongle_music = frame;
+                self.next_music = Instant::now();
+            }
+            Request::SetGameSession(on) => {
+                if self.gaming != on {
+                    tracing::debug!(on, "game session; receiver battery reads wait while it runs");
+                    self.gaming = on;
                 }
             }
             Request::SetQuiet(quiet) => {
@@ -1485,6 +1625,23 @@ impl Actor {
                 let _write = self.flash.begin(FlashWrite::Settings);
                 let _ = reply.send(self.apply_macros(slots, base));
             }
+            Request::ApplyKeyboardSettings { settings, reply } => {
+                let _write = self.flash.begin(FlashWrite::Settings);
+                let _ = reply.send(self.apply_keyboard_settings(settings));
+            }
+            Request::RestoreKeyboardSettings { mut settings, reply } => {
+                // A backup may hold values outside the keyboard's ranges:
+                // bring each record into them, and write nothing.
+                for stored in settings.models.values_mut() {
+                    *stored = StoredKeyboardSettings::new(stored.values, stored.written_ms, stored.source);
+                }
+                self.keyboard_settings = settings;
+                self.publish_keyboard_settings();
+                let _ = reply.send(Ok(()));
+            }
+            Request::AssumeFactoryKeymap { reply } => {
+                let _ = reply.send(self.assume_factory_keymap());
+            }
             Request::DescribeUnsupported { id, reply } => {
                 let _ = reply.send(self.describe_unsupported(&id));
             }
@@ -1522,7 +1679,7 @@ impl Actor {
             Err(_) if firmware_block(self.firmware_check()).is_some() => self.wait_clock(true),
             Err(e) => {
                 tracing::warn!(attempts_left = attempts - 1, "automatic clock sync failed: {e}");
-                if attempts > 1 && self.command_path.is_some() {
+                if attempts > 1 && (self.command_path.is_some() || self.rx_clock) {
                     self.clock_due = Some((Instant::now() + CLOCK_RETRY, attempts - 1));
                 }
             }
@@ -1633,6 +1790,7 @@ impl Actor {
             fn_layer: layer(&contents.fn_layer, &old_keymap.fn_layer),
             read_ms: Some(now),
             source: Some(contents.keys_source.clone()),
+            assumed: old_keymap.assumed,
         };
         let old_macros = self.macros.models.get(&record).cloned().unwrap_or_default();
         let mut macros = macros_from_keyboard(&contents.macros, &old_macros, now);
@@ -1812,6 +1970,12 @@ impl Actor {
         mut slots: Vec<Option<StoredMacro>>,
         base: Option<String>,
     ) -> Result<StoredMacros, String> {
+        // No keyboard on the cable: the one behind the receiver takes whole
+        // macro uploads, when its link is up and it has the verified pages
+        // (detect.rs `Capability::Macros` on the dongle mode).
+        if self.usb.is_none() && self.wired == 0 && self.rx_macros && self.receiver.link().is_some() {
+            return self.apply_macros_wireless(slots, base);
+        }
         let record = self.usb.as_ref().map(|k| k.record_id.clone()).ok_or_else(|| NO_USB.to_string())?;
         self.may_write()?;
         while slots.last().is_some_and(Option::is_none) {
@@ -1853,6 +2017,77 @@ impl Actor {
         Ok(stored)
     }
 
+    /// Upload the whole macro set through the 2.4 GHz receiver (flash).
+    ///
+    /// The upload stores every slot in one go, so an unchanged set is not
+    /// sent at all (only the app-side names may change). Every page must be
+    /// confirmed before the record changes: an interrupted upload leaves the
+    /// record as it was, so a retry re-sends the whole set. The record is
+    /// keyed by the model's record id, the same as on the cable.
+    fn apply_macros_wireless(
+        &mut self,
+        mut slots: Vec<Option<StoredMacro>>,
+        _base: Option<String>,
+    ) -> Result<StoredMacros, String> {
+        let keyboard = self.rx_macro_keyboard.clone().ok_or_else(|| crate::receiver::ERR_NO_RECEIVER.to_string())?;
+        while slots.last().is_some_and(Option::is_none) {
+            slots.pop();
+        }
+        let stored = StoredMacros { slots, ..Default::default() };
+        let record = keyboard.record_id.clone();
+        let image = stored.image_slots();
+        if let Some(existing) = self.macros.models.get(&record) {
+            if existing.image_slots() == image {
+                // The same macros: nothing is sent. A renamed slot still
+                // reaches the record (the names live in the app only).
+                let mut updated = existing.clone();
+                updated.slots = stored.slots;
+                self.macros.models.insert(record.clone(), updated.clone());
+                self.publish_macros();
+                return Ok(updated);
+            }
+        }
+        // The same checks as a wired memory write, with the cable out of the
+        // way (device.rs `apply_effect_wireless`).
+        if let Some(block) = write_gate(WriteKind::Memory, 0, None, self.programs) {
+            note_block(&self.app, WriteKind::Memory, &block, 0);
+            return Err(block.to_string());
+        }
+        let data = kb_protocol::sonix::macros::macro_data(&image).map_err(|e| e.to_string())?;
+        let frames = kb_protocol::receiver::macro_frames(&data).map_err(|e| e.to_string())?;
+        let result = {
+            let ports = &self.ports;
+            self.receiver.apply_macro_pages(Instant::now(), &frames, |p| ports.open_receiver(p))
+        };
+        // Only every confirmed page commits the macros: on a failure the
+        // record stays as it was.
+        result?;
+        let mut stored = stored;
+        stored.written_ms = Some(now_ms());
+        self.macros.models.insert(record.clone(), stored.clone());
+        self.publish_macros();
+        tracing::info!(
+            slots = image.len(),
+            pages = frames.len(),
+            record = %record,
+            "macros stored through the receiver"
+        );
+        Ok(stored)
+    }
+
+    /// Put the actor's macro records where the UI reads them and save them.
+    fn publish_macros(&self) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.macros = self.macros.clone();
+        }
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = settings::save_macros(dir, &self.macros) {
+                // The keyboard has the macros; only the record on disk is stale.
+                tracing::warn!("macro record not saved: {e}");
+            }
+        }
+    }
+
     /// Write a keymap layer, then record it. The record changes only after
     /// the keyboard confirmed the data (checksum), so it never claims a
     /// layout the keyboard did not get.
@@ -1862,6 +2097,12 @@ impl Actor {
         entries: Vec<(u8, KeyAction)>,
         base: Option<String>,
     ) -> Result<StoredKeymap, String> {
+        // No keyboard on the cable: the one behind the receiver takes key
+        // writes on either layer, when its link is up and it has the verified
+        // key frames (detect.rs `Capability::Keymap` on the dongle mode).
+        if self.usb.is_none() && self.wired == 0 && self.rx_keymap && self.receiver.link().is_some() {
+            return self.apply_keymap_wireless(layer, entries);
+        }
         let usb = self.usb.clone().ok_or_else(|| NO_USB.to_string())?;
         let map = kb_core::keymap::canonical(usb.model, layer, entries).map_err(|e| e.to_string())?;
         self.may_write()?;
@@ -1905,12 +2146,197 @@ impl Actor {
         Ok(result)
     }
 
+    /// Write a keymap layer through the 2.4 GHz receiver.
+    ///
+    /// Only the keys whose 4-byte entry differs from the record of what this
+    /// app last wrote are sent (each is a stored flash write) when there are
+    /// at most [`WIRELESS_KEY_LIMIT`]; more sends the whole layer with the
+    /// verified `10`/`12` pages as one stored write, on either layer. Without
+    /// a record for that layer the keyboard's current layout is unknown
+    /// (there is no read-back), so it needs the cable once — or the user's
+    /// confirmation that it still has the factory layout
+    /// ([`Self::assume_factory_keymap`]). A partial single-key failure
+    /// records exactly the keys the keyboard confirmed; a whole-layer
+    /// failure leaves the record unchanged and says the layout may be partly
+    /// updated.
+    fn apply_keymap_wireless(&mut self, layer: Layer, entries: Vec<(u8, KeyAction)>) -> Result<StoredKeymap, String> {
+        let keyboard = self.rx_keyboard.clone().ok_or_else(|| crate::receiver::ERR_NO_RECEIVER.to_string())?;
+        let map = kb_core::keymap::canonical(keyboard.model, layer, entries).map_err(|e| e.to_string())?;
+        // One record per physical keyboard: `record_id` is the model id in
+        // this family, the same on the cable and behind the receiver, so the
+        // dongle and the USB path share one record.
+        let record = keyboard.record_id.clone();
+        let stored = self
+            .keymaps
+            .models
+            .get(&record)
+            .filter(|s| s.layer(layer).written_ms.is_some())
+            .cloned()
+            .ok_or_else(|| ERR_NEEDS_CABLE_ONCE.to_string())?;
+        // Only the keys whose 4-byte entry differs: keys the record does not
+        // list are at the firmware default.
+        let current = stored.layer(layer).actions();
+        let mut leds: BTreeSet<u8> = map.keys().copied().collect();
+        leds.extend(current.keys().copied());
+        let mut changes: Vec<(u8, KeyAction)> = Vec::new();
+        for led in leds {
+            let want = map.get(&led).copied().unwrap_or(KeyAction::Default);
+            let have = current.get(&led).copied().unwrap_or(KeyAction::Default);
+            if want != have {
+                changes.push((led, want));
+            }
+        }
+        if changes.is_empty() {
+            // Nothing differs: no write, the record as it is.
+            return Ok(stored);
+        }
+        // The same checks as a wired memory write, with the cable out of the
+        // way (device.rs `apply_effect_wireless`).
+        if let Some(block) = write_gate(WriteKind::Memory, 0, None, self.programs) {
+            note_block(&self.app, WriteKind::Memory, &block, 0);
+            return Err(block.to_string());
+        }
+        // More changes than single-key frames are meant for: send the whole
+        // layer as the verified 21-page `10`/`12` upload, one stored write.
+        if changes.len() > WIRELESS_KEY_LIMIT {
+            let table = kb_protocol::sonix::keymap::keymap_table(map.iter().map(|(&led, &action)| (led, action)))
+                .map_err(|e| e.to_string())?;
+            let frames = kb_protocol::receiver::keymap_frames(layer, &table);
+            let ports = &self.ports;
+            self.receiver.apply_keymap_pages(Instant::now(), &frames, |p| ports.open_receiver(p))?;
+            // Every page echoed: the whole layer is what the keyboard holds.
+            let written = now_ms();
+            let entry = self.keymaps.models.entry(record.clone()).or_default();
+            *entry.layer_mut(layer) = StoredLayer::new(&map, written);
+            let updated = entry.clone();
+            if let Ok(mut s) = self.shared.lock() {
+                s.keymaps = self.keymaps.clone();
+            }
+            if let Some(dir) = &self.config_dir {
+                if let Err(e) = settings::save_keymaps(dir, &self.keymaps) {
+                    // The keyboard has the layer; only the record on disk is stale.
+                    tracing::warn!("keymap record not saved: {e}");
+                }
+            }
+            tracing::info!(
+                ?layer,
+                keys = map.len(),
+                pages = frames.len(),
+                record = %record,
+                "whole keymap layer stored through the receiver"
+            );
+            return Ok(updated);
+        }
+        let frames = changes
+            .iter()
+            .map(|&(led, action)| kb_protocol::receiver::key_frame(layer, led, action))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let result = {
+            let ports = &self.ports;
+            self.receiver.apply_keys(Instant::now(), &frames, |p| ports.open_receiver(p))
+        };
+        let (confirmed, failure) = match result {
+            Ok(n) => (n, None),
+            Err(f) => (f.confirmed, Some(f.message)),
+        };
+        // Record exactly the keys the keyboard confirmed, so a partial
+        // failure still matches what it holds.
+        if confirmed > 0 {
+            let written = now_ms();
+            let entry = self.keymaps.models.entry(record.clone()).or_default();
+            let target = entry.layer_mut(layer);
+            for &(led, action) in changes.iter().take(confirmed) {
+                let key = led.to_string();
+                if action == KeyAction::Default {
+                    target.entries.remove(&key);
+                } else if let Ok(e) = action.encode() {
+                    target.entries.insert(key, format!("{:02x}{:02x}{:02x}{:02x}", e[0], e[1], e[2], e[3]));
+                }
+            }
+            target.written_ms = Some(written);
+        }
+        let updated = self.keymaps.models.get(&record).cloned().unwrap_or_default();
+        if let Ok(mut s) = self.shared.lock() {
+            s.keymaps = self.keymaps.clone();
+        }
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = settings::save_keymaps(dir, &self.keymaps) {
+                // The keyboard has the keys; only the record on disk is stale.
+                tracing::warn!("keymap record not saved: {e}");
+            }
+        }
+        tracing::info!(
+            ?layer,
+            keys = confirmed,
+            of = changes.len(),
+            record = %record,
+            "keymap keys stored through the receiver"
+        );
+        match failure {
+            Some(message) => Err(message),
+            None => Ok(updated),
+        }
+    }
+
+    /// Record both layers of the keyboard behind the receiver as all-default,
+    /// as the user confirmed it still has its factory key layout. Nothing is
+    /// sent to the keyboard: this is the app's record only
+    /// ([`StoredKeymap::assumed`]), and its `written_ms` says when the user
+    /// confirmed it. A layer already recorded keeps its entries.
+    fn assume_factory_keymap(&mut self) -> Result<StoredKeymap, String> {
+        let keyboard = self.rx_keyboard.clone().ok_or_else(|| crate::receiver::ERR_NO_RECEIVER.to_string())?;
+        let record = keyboard.record_id.clone();
+        let now = now_ms();
+        let entry = self.keymaps.models.entry(record.clone()).or_default();
+        for layer in [Layer::Base, Layer::Fn] {
+            if entry.layer(layer).written_ms.is_none() {
+                *entry.layer_mut(layer) = StoredLayer { written_ms: Some(now), ..StoredLayer::default() };
+            }
+        }
+        entry.assumed = true;
+        let updated = entry.clone();
+        if let Ok(mut s) = self.shared.lock() {
+            s.keymaps = self.keymaps.clone();
+        }
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = settings::save_keymaps(dir, &self.keymaps) {
+                tracing::warn!("keymap record not saved: {e}");
+            }
+        }
+        tracing::info!(
+            record = %record,
+            "factory key layout assumed by the user; nothing was written to the keyboard"
+        );
+        Ok(updated)
+    }
+
     /// Set the keyboard clock to the PC's local time, then record it. On an
     /// untested firmware only after the user's go-ahead ([`write_gate`]).
     fn sync_clock(&mut self) -> Result<(), String> {
         self.gate(WriteKind::Clock)?;
         let time = kb_core::clock::now();
-        self.with_command(|d| d.set_clock(&time))?;
+        if self.usb.is_none() && self.wired == 0 && self.rx_clock && self.receiver.link().is_some() {
+            // No keyboard on the cable: the one behind the receiver takes the
+            // verified `0C 10` frame, with the same gate (an untested firmware
+            // waits for the user; the receiver's revision is not the
+            // keyboard's, so nothing waits here).
+            let t = kb_protocol::receiver::ClockCandidate {
+                year: time.year,
+                month: time.month,
+                day: time.day,
+                hour: time.hour,
+                minute: time.minute,
+                second: time.second,
+                weekday: time.weekday,
+            };
+            let frame = kb_protocol::receiver::clock_candidate(&t)
+                .ok_or_else(|| "the clock frame cannot hold this date and time".to_string())?;
+            let ports = &self.ports;
+            self.receiver.apply_clock(Instant::now(), &frame, |p| ports.open_receiver(p))?;
+        } else {
+            self.with_command(|d| d.set_clock(&time))?;
+        }
         tracing::info!(?time, "keyboard clock set");
         self.clock.last_sync_ms = Some(now_ms());
         if let Err(e) = self.store_clock() {
@@ -1957,10 +2383,105 @@ impl Actor {
         }
     }
 
+    /// Store the keyboard's own options over the 2.4 GHz receiver (one
+    /// stored write: Fn switch, sleep, key response and the three locks).
+    ///
+    /// The cable path has a different, unverified frame, so a keyboard on
+    /// the cable is refused here. An unchanged set is not sent at all: the
+    /// keyboard has no read-back, so the record of what this app last sent
+    /// is the comparison. The record changes only after the keyboard echoed
+    /// the frame.
+    fn apply_keyboard_settings(&mut self, settings: KeyboardSettingsValues) -> Result<StoredKeyboardSettings, String> {
+        let settings = settings.sanitized();
+        if self.usb.is_some() || self.wired > 0 {
+            return Err(ERR_SETTINGS_CABLE.into());
+        }
+        let keyboard = self.rx_settings_keyboard.clone().ok_or_else(|| crate::receiver::ERR_NO_RECEIVER.to_string())?;
+        let record = keyboard.record_id;
+        if let Some(existing) = self.keyboard_settings.models.get(&record) {
+            if existing.values == settings {
+                // The same options: nothing is sent (a flash write saved).
+                return Ok(*existing);
+            }
+        }
+        if let Some(block) = write_gate(WriteKind::Memory, 0, None, self.programs) {
+            note_block(&self.app, WriteKind::Memory, &block, 0);
+            return Err(block.to_string());
+        }
+        let frame = kb_protocol::receiver::settings_frame(
+            settings.fn_switch,
+            settings.sleep_time,
+            settings.key_respondtime,
+            settings.locks,
+        );
+        let ports = &self.ports;
+        self.receiver.apply_settings(Instant::now(), &frame, |p| ports.open_receiver(p))?;
+        let stored = StoredKeyboardSettings::new(settings, Some(now_ms()), KeyboardSettingsSource::Keymotion);
+        self.keyboard_settings.models.insert(record.clone(), stored);
+        self.publish_keyboard_settings();
+        tracing::info!(
+            record = %record,
+            fn_switch = settings.fn_switch,
+            sleep_time = settings.sleep_time,
+            key_respondtime = settings.key_respondtime,
+            locks = ?settings.locks,
+            "keyboard settings stored through the receiver"
+        );
+        Ok(stored)
+    }
+
+    /// Put the actor's keyboard-settings record where the UI reads it and
+    /// save it (`keyboard-settings.json`).
+    fn publish_keyboard_settings(&self) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.keyboard_settings = self.keyboard_settings.clone();
+        }
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = settings::save_keyboard_settings(dir, &self.keyboard_settings) {
+                // The keyboard has the options; only the record on disk is stale.
+                tracing::warn!("keyboard settings record not saved: {e}");
+            }
+        }
+    }
+
     /// Whether a write to the keyboard's memory may go now (see
     /// [`write_block`]).
     fn may_write(&self) -> Result<(), String> {
         self.gate(WriteKind::Memory)
+    }
+
+    /// Store an effect through the 2.4 GHz receiver (receiver.rs). Another
+    /// program that drives the keyboard holds it back, as on the cable.
+    fn apply_effect_wireless(&mut self, settings: &EffectSettings) -> Result<(), String> {
+        if let Some(block) = write_gate(WriteKind::Memory, 0, None, self.programs) {
+            note_block(&self.app, WriteKind::Memory, &block, 0);
+            return Err(block.to_string());
+        }
+        let ports = &self.ports;
+        self.receiver.apply_effect(Instant::now(), settings, |p| ports.open_receiver(p))
+    }
+
+    /// Store per-key colours through the 2.4 GHz receiver (the verified
+    /// `05 10 00 80` header then `14` pages), as one stored write. Colours
+    /// are already calibrated by the caller. An identical save sends nothing
+    /// (the app's record is the comparison, there is no read-back). The
+    /// record changes only after every page echoed.
+    fn apply_per_key_wireless(&mut self, colors: Vec<(u8, Rgb)>, brightness: u8) -> Result<(), String> {
+        let want = (colors.clone(), brightness);
+        if self.rx_per_key.as_ref() == Some(&want) {
+            return Ok(());
+        }
+        if let Some(block) = write_gate(WriteKind::Memory, 0, None, self.programs) {
+            note_block(&self.app, WriteKind::Memory, &block, 0);
+            return Err(block.to_string());
+        }
+        let table = kb_protocol::sonix::per_key_table(colors.iter().copied()).map_err(|e| e.to_string())?;
+        let frames = kb_protocol::receiver::per_key_frames(brightness, &table).map_err(|e| e.to_string())?;
+        let ports = &self.ports;
+        self.receiver.apply_per_key_pages(Instant::now(), &frames, |p| ports.open_receiver(p))?;
+        tracing::info!(keys = colors.len(), pages = frames.len(), "per-key colours stored through the receiver");
+        self.rx_per_key = Some(want);
+        Ok(())
     }
 
     /// The wired keyboard's firmware: tested in the detected mode, or said
@@ -2148,6 +2669,22 @@ impl Actor {
         }
     }
 
+    /// Stream one music frame over the 2.4 GHz receiver (`0B 1C`): RAM only,
+    /// never a flash write and never gated by the daily write limit. Only
+    /// with no keyboard on the cable (the receiver cannot reach one that is)
+    /// and while the keyboard behind the receiver answers.
+    fn send_music(&mut self) {
+        let Some(columns) = self.dongle_music else { return };
+        if self.command_path.is_some() || !self.rx_music || self.receiver.link().is_none() {
+            return;
+        }
+        let frame = kb_protocol::receiver::music_frame(4, 0, 100, &columns);
+        let ports = &self.ports;
+        if let Err(e) = self.receiver.stream_music(Instant::now(), &frame, |p| ports.open_receiver(p)) {
+            tracing::debug!("music frame over the receiver skipped: {e}");
+        }
+    }
+
     /// The live stream ended: tell the family's driver, once, on the handle
     /// the stream ran on ("04 xx": nothing to send, but the mirror rests so
     /// the keyboard shows its own effect again). A handle dropped meanwhile
@@ -2296,6 +2833,84 @@ impl Actor {
             tracing::warn!(keyboards = wired, "several keyboards on the cable; writes are refused");
         }
         self.wired = wired;
+        // The keyboard behind the 2.4 GHz receiver: its battery now and then
+        // (receiver.rs decides when). Not while a keyboard is on the cable:
+        // it is in wired mode then. Not with two receivers: which keyboard
+        // is meant cannot be told.
+        let rx = detected.iter().find(|k| k.connection == ConnectionKind::Dongle);
+        // One receiver has two FF60 collections; more means another
+        // receiver, even one whose command channel could not be read.
+        let rx_collections = |k: &kb_core::DetectedKeyboard| {
+            interfaces
+                .iter()
+                .filter(|i| i.vid == k.mode.vid && i.pid == k.mode.pid && i.bus == kb_transport::hid::Bus::Usb)
+                .filter(|i| Some(i.usage_page) == k.mode.command_usage_page)
+                .count()
+        };
+        let rx_path = rx
+            .filter(|k| k.units() == 1 && rx_collections(k) <= 2)
+            .filter(|k| k.capabilities().contains(&kb_devices::Capability::Battery))
+            .and_then(|k| k.command.as_ref())
+            .map(|c| c.path.clone());
+        let now = Instant::now();
+        let had_rx = self.receiver.is_present();
+        let rx_clock_capable = rx.is_some_and(|k| k.capabilities().contains(&kb_devices::Capability::Clock));
+        self.receiver.set_path(rx_path, now);
+        // The keyboard behind the receiver appeared: the same clock policy as
+        // on the cable (once a day, after settling, not during a game).
+        if !had_rx
+            && self.receiver.is_present()
+            && self.command_path.is_none()
+            && rx_clock_capable
+            && self.clock_sync_due()
+        {
+            tracing::debug!("keyboard behind the receiver appeared; clock sync due");
+            self.clock_due = Some((Instant::now() + CLOCK_SETTLE, CLOCK_ATTEMPTS));
+        }
+        self.rx_lighting = rx.is_some_and(|k| k.capabilities().contains(&kb_devices::Capability::Lighting));
+        self.rx_perkey = rx.is_some_and(|k| k.capabilities().contains(&kb_devices::Capability::PerKeyRgb));
+        self.rx_clock = rx_clock_capable;
+        self.rx_music = self.rx_lighting;
+        if !self.receiver.is_present() {
+            // A different keyboard may appear next: its colours are unknown.
+            self.rx_per_key = None;
+            self.dongle_music = None;
+        }
+        // Key writes need the receiver's verified key frames, and one
+        // keyboard behind it (two receivers: which one is meant cannot be
+        // told). Both layers go the same way.
+        self.rx_keymap = rx.is_some_and(|k| k.capabilities().contains(&kb_devices::Capability::Keymap));
+        self.rx_keyboard = rx
+            .filter(|k| k.units() == 1 && rx_collections(k) <= 2)
+            .filter(|k| k.command.is_some() && k.capabilities().contains(&kb_devices::Capability::Keymap))
+            .map(|k| UsbKeyboard { model: k.model, mode: k.mode, record_id: k.record_id() });
+        // Whole macro uploads need the verified `09` pages, and one keyboard
+        // behind the receiver.
+        self.rx_macros = rx.is_some_and(|k| k.capabilities().contains(&kb_devices::Capability::Macros));
+        self.rx_macro_keyboard = rx
+            .filter(|k| k.units() == 1 && rx_collections(k) <= 2)
+            .filter(|k| k.command.is_some() && k.capabilities().contains(&kb_devices::Capability::Macros))
+            .map(|k| UsbKeyboard { model: k.model, mode: k.mode, record_id: k.record_id() });
+        // The keyboard's own options (`07 10`): one stored write, verified
+        // on the receiver; the cable's frame is not verified yet.
+        self.rx_settings_keyboard = rx
+            .filter(|k| k.units() == 1 && rx_collections(k) <= 2)
+            .filter(|k| k.command.is_some() && k.capabilities().contains(&kb_devices::Capability::Settings))
+            .map(|k| UsbKeyboard { model: k.model, mode: k.mode, record_id: k.record_id() });
+        let allowed = crate::receiver::Allowed {
+            wired: usb.is_some(),
+            quiet: self.quiet != Quiet::Off,
+            gaming: self.gaming,
+            streaming: self.streaming(),
+        };
+        let ports = &self.ports;
+        if let crate::receiver::Tick::Battery(b) =
+            self.receiver.tick(now, allowed, now_ms(), |p| ports.open_receiver(p))
+        {
+            if let Some(k) = rx {
+                self.remember_battery(&k.model.id, &b);
+            }
+        }
         self.indicators =
             usb.map(|k| k.model.indicators.iter().map(|i| (i.led, i.color)).collect()).unwrap_or_default();
         // A handle on a path that is gone (another keyboard took the cable,
@@ -2324,6 +2939,10 @@ impl Actor {
                 (Some(peer), _) => self.batteries.get(&peer.address).map(|(b, _)| b.clone()),
                 _ => None,
             };
+            let battery = match k.connection {
+                ConnectionKind::Dongle => self.receiver.battery().cloned().or(battery),
+                _ => battery,
+            };
             let battery =
                 if own_report { None } else { battery.or_else(|| self.last_battery.get(&k.model.id).cloned()) };
             // The keyboard on the cable may report about itself (not "04 xx").
@@ -2333,6 +2952,9 @@ impl Actor {
                 .filter(|_| self.usb.as_ref().is_some_and(|u| u.record_id == k.record_id()));
             let battery = device.and_then(|(d, at)| Some(Battery { percent: d.battery?, read_at_ms: *at })).or(battery);
             let mut info = KeyboardInfo::from_detected(k, battery, device.map(|(d, _)| d.clone()));
+            if k.connection == ConnectionKind::Dongle {
+                info.receiver_link = self.receiver.link();
+            }
             if k.connection == ConnectionKind::Usb {
                 info.aa_status =
                     self.aa_driver().filter(|d| d.record_id() == k.record_id()).map(crate::aa::AaDriver::status);
@@ -3634,6 +4256,279 @@ mod tests {
             a.aa_reopen_after = Some((path, Instant::now()));
             a.send_live();
             assert_eq!(opened.load(Ordering::SeqCst), opens + 3);
+        }
+
+        fn ff13() -> &'static Model {
+            &kb_devices::catalogue().unwrap()[0]
+        }
+
+        const RX_RECORD: &str = "ajazz-ak980-pro";
+
+        /// [`actor`] with no keyboard on the cable and the one behind the
+        /// receiver present, as the wireless keymap route sees it.
+        fn wireless_actor(dir: &Path) -> (Actor, Sim) {
+            let (mut a, sim) = actor(dir, "");
+            let model = ff13();
+            a.usb = None;
+            a.wired = 0;
+            a.rx_keymap = true;
+            a.rx_keyboard = Some(UsbKeyboard {
+                model,
+                mode: model.mode(ConnectionKind::Dongle).unwrap(),
+                record_id: RX_RECORD.into(),
+            });
+            a.rx_macros = true;
+            a.rx_macro_keyboard = a.rx_keyboard.clone();
+            a.rx_settings_keyboard = a.rx_keyboard.clone();
+            a.rx_perkey = true;
+            a.rx_clock = true;
+            a.rx_music = true;
+            a.receiver.set_path(Some("rx".into()), Instant::now());
+            (a, sim)
+        }
+
+        /// Key actions that differ from their own default (Fn excluded).
+        fn changeable(model: &Model, n: usize) -> Vec<(u8, KeyAction)> {
+            model
+                .geometry
+                .as_ref()
+                .unwrap()
+                .keys
+                .iter()
+                .filter(|k| k.hid != kb_protocol::sonix::keymap::FN_USAGE)
+                .map(|k| (k.led, KeyAction::Disabled))
+                .take(n)
+                .collect()
+        }
+
+        fn apply_map(a: &mut Actor, layer: Layer, entries: Vec<(u8, KeyAction)>) -> Result<StoredKeymap, String> {
+            call(a, |reply| Request::ApplyKeymap { layer, entries, base: None, reply })
+        }
+
+        #[test]
+        fn a_first_wireless_save_needs_the_cable_or_the_users_confirmation() {
+            let dir = TempDir::new("actor-wireless-needs-cable");
+            let (mut a, _) = wireless_actor(&dir.0);
+            // No record of the layer: the keyboard's layout is unknown.
+            let e = apply_map(&mut a, Layer::Base, changeable(ff13(), 1)).unwrap_err();
+            assert_eq!(e, ERR_NEEDS_CABLE_ONCE);
+            assert!(!a.keymaps.models.contains_key(RX_RECORD), "nothing recorded");
+        }
+
+        #[test]
+        fn the_fn_layer_is_written_over_the_receiver_like_the_base_layer() {
+            let dir = TempDir::new("actor-wireless-fn");
+            let (mut a, _) = wireless_actor(&dir.0);
+            let entries = changeable(ff13(), 1);
+            let map = kb_core::keymap::canonical(ff13(), Layer::Fn, entries.clone()).unwrap();
+            let when = now_ms();
+            a.keymaps.models.insert(
+                RX_RECORD.into(),
+                StoredKeymap { fn_layer: StoredLayer::new(&map, when), ..StoredKeymap::default() },
+            );
+            // The same Fn layer: accepted, with nothing sent.
+            let out = apply_map(&mut a, Layer::Fn, entries.clone()).unwrap();
+            assert_eq!(out.fn_layer.written_ms, Some(when), "the record as it was");
+            assert_eq!(out.fn_layer.entries, a.keymaps.models[RX_RECORD].fn_layer.entries);
+            // A different Fn action: the diff goes out, and only the receiver
+            // is missing (the simulator has none), so the Fn layer passed its
+            // gate.
+            let other = changeable(ff13(), 2);
+            let e = apply_map(&mut a, Layer::Fn, other).unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+        }
+
+        #[test]
+        fn the_users_confirmation_records_the_factory_layout_without_writing() {
+            let dir = TempDir::new("actor-wireless-assume");
+            let (mut a, sim) = wireless_actor(&dir.0);
+            let before = sim.state().packets.len();
+            let (tx, rx) = mpsc::channel();
+            a.handle(Request::AssumeFactoryKeymap { reply: tx });
+            let out: StoredKeymap = rx.try_recv().expect("answered").unwrap();
+            assert!(out.assumed, "marked as assumed, not written");
+            assert!(out.base.written_ms.is_some() && out.fn_layer.written_ms.is_some());
+            assert!(out.base.entries.is_empty() && out.fn_layer.entries.is_empty(), "all keys default");
+            assert_eq!(a.keymaps.models[RX_RECORD], out);
+            assert_eq!(sim.state().packets.len(), before, "nothing was sent to the keyboard");
+            // Now the pending save has its record.
+            let entries = changeable(ff13(), 1);
+            let e = apply_map(&mut a, Layer::Base, entries).unwrap_err();
+            assert!(!e.contains("connect the usb cable once"), "{e}");
+        }
+
+        #[test]
+        fn more_than_16_changed_keys_send_the_whole_layer_not_a_refusal() {
+            let dir = TempDir::new("actor-wireless-whole-layer");
+            let (mut a, _) = wireless_actor(&dir.0);
+            a.keymaps.models.insert(
+                RX_RECORD.into(),
+                StoredKeymap {
+                    base: StoredLayer { written_ms: Some(1), ..StoredLayer::default() },
+                    ..StoredKeymap::default()
+                },
+            );
+            let entries = changeable(ff13(), WIRELESS_KEY_LIMIT + 1);
+            assert_eq!(entries.len(), WIRELESS_KEY_LIMIT + 1);
+            // Past the limit the whole layer is tried (21 pages), not refused:
+            // the simulator has no receiver, so it stops there.
+            let e = apply_map(&mut a, Layer::Base, entries).unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+            assert!(!e.contains("keys changed"), "no too-many refusal: {e}");
+            assert!(a.keymaps.models[RX_RECORD].base.entries.is_empty(), "record unchanged after a failure");
+        }
+
+        #[test]
+        fn per_key_colours_over_the_receiver_route_to_the_receiver() {
+            let dir = TempDir::new("actor-wireless-per-key");
+            let (mut a, sim) = wireless_actor(&dir.0);
+            let before = sim.state().packets.len();
+            let e = call(&mut a, |reply| Request::ApplyPerKey { colors: vec![(33, [1, 2, 3])], brightness: 5, reply })
+                .unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+            assert!(a.rx_per_key.is_none(), "nothing recorded after a failure");
+            assert_eq!(sim.state().packets.len(), before);
+        }
+
+        #[test]
+        fn the_clock_over_the_receiver_routes_to_the_receiver() {
+            let dir = TempDir::new("actor-wireless-clock");
+            let (mut a, _) = wireless_actor(&dir.0);
+            let before = a.clock.last_sync_ms;
+            let e = call(&mut a, Request::SyncClock).unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+            assert_eq!(a.clock.last_sync_ms, before, "no sync recorded after a failure");
+        }
+
+        #[test]
+        fn a_music_stream_without_a_receiver_is_harmless() {
+            let dir = TempDir::new("actor-wireless-music");
+            let (mut a, _) = wireless_actor(&dir.0);
+            a.dongle_music = Some([50; 21]);
+            // Best effort: the failing open is logged, not raised or recorded.
+            a.send_music();
+            assert!(a.dongle_music.is_some(), "the stream is still wanted");
+        }
+
+        #[test]
+        fn an_unchanged_wireless_save_writes_nothing() {
+            let dir = TempDir::new("actor-wireless-unchanged");
+            let (mut a, _) = wireless_actor(&dir.0);
+            let entries = changeable(ff13(), 1);
+            let map = kb_core::keymap::canonical(ff13(), Layer::Base, entries.clone()).unwrap();
+            let when = now_ms();
+            a.keymaps.models.insert(
+                RX_RECORD.into(),
+                StoredKeymap { base: StoredLayer::new(&map, when), ..StoredKeymap::default() },
+            );
+            let out = apply_map(&mut a, Layer::Base, entries).unwrap();
+            assert_eq!(out.base.written_ms, Some(when), "the record as it was");
+            assert_eq!(out.base.entries, a.keymaps.models[RX_RECORD].base.entries);
+        }
+
+        fn macro_slot() -> Option<StoredMacro> {
+            use kb_protocol::sonix::macros::{MacroStep, StepKind};
+            Some(StoredMacro {
+                name: "hi".into(),
+                steps: vec![
+                    crate::settings::StoredStep(MacroStep::new(StepKind::KeyDown, 0x0B, 20)),
+                    crate::settings::StoredStep(MacroStep::new(StepKind::KeyUp, 0x0B, 20)),
+                ],
+            })
+        }
+
+        #[test]
+        fn macros_over_the_receiver_route_to_the_receiver() {
+            let dir = TempDir::new("actor-wireless-macros");
+            let (mut a, sim) = wireless_actor(&dir.0);
+            let before = sim.state().packets.len();
+            let e = call(&mut a, |reply| Request::ApplyMacros { slots: vec![macro_slot()], base: None, reply })
+                .unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+            assert!(!a.macros.models.contains_key(RX_RECORD), "nothing recorded");
+            assert_eq!(sim.state().packets.len(), before);
+        }
+
+        #[test]
+        fn unchanged_macros_are_not_sent_over_the_receiver() {
+            let dir = TempDir::new("actor-wireless-macros-same");
+            let (mut a, sim) = wireless_actor(&dir.0);
+            let before = sim.state().packets.len();
+            let slot = macro_slot();
+            let when = now_ms();
+            a.macros.models.insert(
+                RX_RECORD.into(),
+                StoredMacros { slots: vec![slot.clone()], written_ms: Some(when), ..StoredMacros::default() },
+            );
+            let out = call(&mut a, |reply| Request::ApplyMacros { slots: vec![slot], base: None, reply }).unwrap();
+            assert_eq!(out.written_ms, Some(when), "the record as it was");
+            assert_eq!(out.slots, a.macros.models[RX_RECORD].slots);
+            assert_eq!(sim.state().packets.len(), before, "nothing was sent");
+        }
+
+        fn settings_values() -> KeyboardSettingsValues {
+            KeyboardSettingsValues { fn_switch: 1, sleep_time: 0, key_respondtime: 5, locks: [true, false, true] }
+        }
+
+        #[test]
+        fn keyboard_settings_route_to_the_receiver_and_are_recorded_only_on_echo() {
+            let dir = TempDir::new("actor-wireless-settings");
+            let (mut a, sim) = wireless_actor(&dir.0);
+            let before = sim.state().packets.len();
+            // The simulator has no receiver, so the frame never gets its echo.
+            let e = call(&mut a, |reply| Request::ApplyKeyboardSettings { settings: settings_values(), reply })
+                .unwrap_err();
+            assert!(e.contains("the simulator has no receiver"), "{e}");
+            assert!(!a.keyboard_settings.models.contains_key(RX_RECORD), "nothing recorded without the echo");
+            assert_eq!(sim.state().packets.len(), before, "nothing sent to the cable keyboard");
+        }
+
+        #[test]
+        fn unchanged_keyboard_settings_are_not_sent() {
+            let dir = TempDir::new("actor-wireless-settings-same");
+            let (mut a, _) = wireless_actor(&dir.0);
+            let when = now_ms();
+            let stored = StoredKeyboardSettings::new(
+                KeyboardSettingsValues::default(),
+                Some(when),
+                KeyboardSettingsSource::Keymotion,
+            );
+            a.keyboard_settings.models.insert(RX_RECORD.into(), stored);
+            let out = call(&mut a, |reply| Request::ApplyKeyboardSettings {
+                settings: KeyboardSettingsValues::default(),
+                reply,
+            })
+            .unwrap();
+            assert_eq!(out, stored, "the record as it was");
+            assert_eq!(a.keyboard_settings.models[RX_RECORD], stored);
+        }
+
+        #[test]
+        fn keyboard_settings_are_refused_on_the_cable() {
+            let dir = TempDir::new("actor-settings-cable");
+            let (mut a, _) = actor(&dir.0, "");
+            let e = call(&mut a, |reply| Request::ApplyKeyboardSettings { settings: settings_values(), reply })
+                .unwrap_err();
+            assert_eq!(e, ERR_SETTINGS_CABLE);
+            assert!(!a.keyboard_settings.models.contains_key(RX_RECORD), "nothing recorded");
+            assert_eq!(settings::load_keyboard_settings(&dir.0), KeyboardSettingsRecord::default());
+        }
+
+        #[test]
+        fn a_restored_keyboard_settings_record_writes_nothing() {
+            let dir = TempDir::new("actor-settings-restore");
+            let (mut a, sim) = actor(&dir.0, "");
+            let before = sim.state().packets.len();
+            let mut rec = KeyboardSettingsRecord::default();
+            rec.models.insert(
+                RX_RECORD.into(),
+                StoredKeyboardSettings::new(settings_values(), Some(123), KeyboardSettingsSource::AjazzImport),
+            );
+            call(&mut a, |reply| Request::RestoreKeyboardSettings { settings: rec.clone(), reply }).unwrap();
+            assert_eq!(a.keyboard_settings, rec);
+            assert_eq!(settings::load_keyboard_settings(&dir.0), rec, "on disk");
+            assert_eq!(a.shared.lock().unwrap().keyboard_settings, rec, "in the UI's state");
+            assert_eq!(sim.state().packets.len(), before, "the keyboard is never written by a restore");
         }
     }
 }

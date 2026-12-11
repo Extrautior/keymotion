@@ -28,6 +28,8 @@ import type { KeymapLayer } from "../bindings/KeymapLayer";
 import type { KeymapState } from "../bindings/KeymapState";
 import type { MacroInfo } from "../bindings/MacroInfo";
 import type { MacrosState } from "../bindings/MacrosState";
+import type { KeyboardSettingsState } from "../bindings/KeyboardSettingsState";
+import type { KeyboardSettingsValues } from "../bindings/KeyboardSettingsValues";
 import type { SettingsReset } from "../bindings/SettingsReset";
 import type { AppFolder } from "../bindings/AppFolder";
 import type { BackupExported } from "../bindings/BackupExported";
@@ -531,8 +533,22 @@ export function applyKeymap(layer: KeymapLayer, assignments: KeyAssignment[], ba
   });
 }
 
-// ------------------------------------------------------------------ macros
+/**
+ * Record the keyboard behind the 2.4 GHz receiver as using its factory key
+ * layout: both layers all-default and `writtenMs` now, with nothing sent to
+ * the keyboard (the user confirmed it was never remapped, or was reset).
+ * Resolves with the app's new record; the pending save can then go.
+ */
+export function assumeFactoryKeymap(): Promise<KeymapState> {
+  if (import.meta.env.DEV && !inTauri) {
+    const empty = (): KeymapState["base"] => ({ assignments: [], writtenMs: Date.now(), fixed: [], builtin: [], pinned: [] });
+    mockKeymap = { ...mockKeymap, base: empty(), fn: empty() };
+    return Promise.resolve(mockKeymap);
+  }
+  return invoke<KeymapState>("assume_factory_keymap");
+}
 
+// ------------------------------------------------------------------ macros
 // Browser-only stand-in for the app's macro record.
 let mockMacros: MacrosState = {
   slots: [],
@@ -575,6 +591,54 @@ export function applyMacros(slots: (MacroInfo | null)[], base: string | null): P
     }
     return serial(() => invoke<MacrosState>("apply_macros", { slots, base }));
   });
+}
+
+// ------------------------------------------------------- keyboard settings
+
+/** Browser preview only: AJAZZ's defaults, marked unconfirmed. */
+const MOCK_KEYBOARD_SETTINGS: KeyboardSettingsState = {
+  fnSwitch: 0,
+  sleepTime: 2,
+  keyRespondtime: 2,
+  locks: [false, false, false],
+  writtenMs: null,
+  source: "assumed-default",
+};
+
+/**
+ * The keyboard's own options as this app last sent them, or AJAZZ's
+ * defaults marked unconfirmed (`KeyboardSettingsState.source`). The
+ * keyboard has no read-back, so this record is all the app knows.
+ */
+export function getKeyboardSettings(recordId: string): Promise<KeyboardSettingsState> {
+  if (import.meta.env.DEV && !inTauri) {
+    return Promise.resolve({
+      ...MOCK_KEYBOARD_SETTINGS,
+      locks: [MOCK_KEYBOARD_SETTINGS.locks[0], MOCK_KEYBOARD_SETTINGS.locks[1], MOCK_KEYBOARD_SETTINGS.locks[2]],
+    });
+  }
+  return invoke<KeyboardSettingsState>("keyboard_settings_state", { recordId });
+}
+
+/**
+ * Store the keyboard's options over the 2.4 GHz receiver: one stored write
+ * for all six values. Refused on the cable (its frame is not verified yet).
+ * Nothing is sent when the record already matches, and the record changes
+ * only after the keyboard's echo.
+ */
+export function applyKeyboardSettings(settings: KeyboardSettingsValues): Promise<KeyboardSettingsState> {
+  return flashWrite(() =>
+    serial(() => {
+      if (import.meta.env.DEV && !inTauri) {
+        return Promise.resolve<KeyboardSettingsState>({
+          ...settings,
+          writtenMs: Date.now(),
+          source: "keymotion",
+        });
+      }
+      return invoke<KeyboardSettingsState>("apply_keyboard_settings", { settings });
+    }),
+  );
 }
 
 // ------------------------------------------------------------- calibration
@@ -888,6 +952,9 @@ async function mockInspect(bytes: ArrayBuffer): Promise<BackupSummary> {
   if (macroModels.some(written)) {
     const count = macroModels.reduce((n, m) => n + (Array.isArray(m.slots) ? m.slots.filter(Boolean).length : 0), 0);
     sections.push({ section: "macros", count });
+  }
+  if (list(b.keyboardSettings, "models")) {
+    sections.push({ section: "keyboard-settings", count: list(b.keyboardSettings, "models") });
   }
   if (list(b.screen, "items")) sections.push({ section: "screen", count: list(b.screen, "items") });
   if (b.calibration) sections.push({ section: "calibration", count: 0 });

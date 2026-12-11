@@ -324,6 +324,16 @@ fn columns(m: &Moment, center: bool) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// The 21 column levels (0–100) the keyboard's own music frame takes, from
+/// the same bands the bars use. One more column than the app's analysis
+/// (`COLUMNS`), as the keyboard's frame has.
+fn dongle_columns(m: &Moment, center: bool) -> [u8; 21] {
+    std::array::from_fn(|c| {
+        let p = if center { ((2 * c) as f32 + 1.0 - 21.0).abs() / 21.0 } else { (2 * c) as f32 / 42.0 };
+        ((at(&m.bands, p) * BAR_GAIN).clamp(0.0, 1.0) * 100.0).round() as u8
+    })
+}
+
 /// What the music lights put on every key at `now` (s): UI colours, before
 /// brightness. The approved preview's look, on the model's own keys.
 pub(crate) fn frame(keys: &Keys, m: &Moment, s: &MusicSettings, now: f64) -> Vec<(u8, Rgb)> {
@@ -623,6 +633,8 @@ struct Inner {
     status: MusicStatus,
     /// Last frame handed to the device, to send only changes.
     sent: Frame,
+    /// Last 21-column frame sent over the 2.4 GHz receiver, if any.
+    sent_music: Option<[u8; 21]>,
     /// The frame for the page.
     shown: Vec<LedColor>,
     next_emit: f64,
@@ -664,6 +676,7 @@ impl MusicHandle {
             watched: false,
             status: MusicStatus::Off,
             sent: None,
+            sent_music: None,
             shown: Vec::new(),
             next_emit: 0.0,
             model: None,
@@ -753,7 +766,8 @@ impl MusicHandle {
             Err(_) => return IDLE,
         };
         let game = (settings.pause_in_games && in_front) || quiet;
-        let on_keys = settings.enabled && usb.is_some() && !game;
+        let dongle = dongle_present(device);
+        let on_keys = settings.enabled && (usb.is_some() || dongle) && !game;
         let heard = (on_keys || watched).then(|| ears.listen(now, settings.sensitivity));
         if heard.is_none() {
             ears.close();
@@ -761,11 +775,11 @@ impl MusicHandle {
 
         let Ok(mut guard) = self.inner.lock() else { return IDLE };
         let inner = &mut *guard;
-        let before = (inner.status, inner.sent.is_some());
+        let before = (inner.status, inner.sent.is_some(), inner.sent_music.is_some());
         // Settings may have changed while listening: take them as they are now.
         let s = inner.settings.clone();
         let on_keys = on_keys && s.enabled;
-        let (lights, wait) = match &heard {
+        let (lights, wait, music) = match &heard {
             Some(h) => {
                 let db = (h.sound == Sound::Open && !h.muted).then_some(h.levels.db);
                 let showing = inner.silence.step(db, now);
@@ -777,20 +791,23 @@ impl MusicHandle {
                     Some(k) => quiet_frame(k, &s),
                     None => None,
                 };
-                inner.seen = Seen { usb: usb.is_some(), sound: h.sound, game, showing };
-                (lights, if showing { TICK } else { h.wait })
+                // The keyboard's own music frame takes the bands as 21
+                // column levels; RAM only, streamed over the receiver.
+                let music = (dongle && !game && showing).then(|| dongle_columns(&moment, s.center));
+                inner.seen = Seen { usb: usb.is_some() || dongle, sound: h.sound, game, showing };
+                (lights, if showing { TICK } else { h.wait }, music)
             }
             None => {
                 inner.silence = Silence::default();
                 inner.tracker = Tracker::default();
-                inner.seen = Seen { usb: usb.is_some(), sound: Sound::Quiet, game, showing: false };
-                (None, if game && s.enabled { GAME_WAIT } else { IDLE })
+                inner.seen = Seen { usb: usb.is_some() || dongle, sound: Sound::Quiet, game, showing: false };
+                (None, if game && s.enabled { GAME_WAIT } else { IDLE }, None)
             }
         };
         inner.status = inner.seen.status(&s);
         inner.shown = lights.iter().flatten().map(|&(led, [r, g, b])| LedColor { led, r, g, b }).collect();
 
-        let send: Frame = lights.filter(|_| on_keys).map(|f| (f, s.brightness));
+        let send: Frame = lights.filter(|_| on_keys && usb.is_some()).map(|f| (f, s.brightness));
         if send != inner.sent {
             let _ = device.send(Request::SetLayer(
                 LightLayer::Music,
@@ -798,7 +815,12 @@ impl MusicHandle {
             ));
             inner.sent = send;
         }
-        let changed = (inner.status, inner.sent.is_some()) != before;
+        let music = music.filter(|_| on_keys && dongle);
+        if music != inner.sent_music {
+            let _ = device.send(Request::SetMusic(music));
+            inner.sent_music = music;
+        }
+        let changed = (inner.status, inner.sent.is_some(), inner.sent_music.is_some()) != before;
         if should_emit(inner.watched, changed, now, inner.next_emit) {
             inner.next_emit = now + EMIT_EVERY_MS;
             let _ = self.app.emit(EVENT_MUSIC, Self::state_of(inner));
@@ -825,6 +847,16 @@ impl MusicHandle {
         }
         inner.model.as_ref().map(|(_, k)| k.clone())
     }
+}
+
+/// Whether a keyboard behind the 2.4 GHz receiver is present: its music
+/// frame (`0B 1C`) is RAM only and streams over the receiver.
+fn dongle_present(device: &DeviceHandle) -> bool {
+    device
+        .snapshot
+        .lock()
+        .ok()
+        .is_some_and(|s| s.keyboards.iter().any(|k| k.connection == Connection::Dongle && k.has_command_channel))
 }
 
 /// The catalogue's first model, for the page's preview without a keyboard.
@@ -858,6 +890,21 @@ mod tests {
         let mut b = bands.to_vec();
         b.resize(COLUMNS, 0.0);
         Moment { peaks: b.clone(), bands: b, loud, ..Moment::default() }
+    }
+
+    #[test]
+    fn dongle_columns_are_21_levels_from_the_bands() {
+        let loud = moment(&[1.0; COLUMNS], 1.0);
+        let cols = dongle_columns(&loud, false);
+        assert_eq!(cols.len(), 21);
+        assert!(cols.iter().all(|&v| v <= 100));
+        assert!(cols.iter().any(|&v| v > 50), "loud bands fill the columns");
+        let quiet = dongle_columns(&moment(&[0.0; COLUMNS], 0.0), false);
+        assert_eq!(quiet, [0u8; 21]);
+        // Centred and not, every level stays in the frame's range.
+        for center in [false, true] {
+            assert!(dongle_columns(&moment(&[0.5; COLUMNS], 0.2), center).iter().all(|&v| v <= 100));
+        }
     }
 
     fn settings(mode: MusicMode) -> MusicSettings {

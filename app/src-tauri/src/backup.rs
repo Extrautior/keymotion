@@ -14,6 +14,7 @@
 //!   "clock": { "autoSync": true },
 //!   "keymaps": { "models": { … } },                         // keymap.json
 //!   "macros": { "models": { … } },                          // macros.json
+//!   "keyboardSettings": { "models": { … } },                // keyboard-settings.json
 //!   "pomodoro": { … },                                      // pomodoro.json
 //!   "gauges": { … },                                        // gauges.json
 //!   "music": { … },                                         // music.json
@@ -56,7 +57,7 @@ use crate::pomodoro::PomodoroHandle;
 use crate::profiles::{Profile, ProfileStore};
 use crate::reminders::RemindersHandle;
 use crate::screen_lib::ScreenLibrary;
-use crate::settings::{self, ClockSettings, Keymaps, MacroRecord};
+use crate::settings::{self, ClockSettings, KeyboardSettingsRecord, Keymaps, MacroRecord};
 use base64::Engine;
 use kb_core::color::LedCalibration;
 use kb_protocol::sonix::screen::{self, ScreenAnimation};
@@ -104,6 +105,10 @@ pub struct Backup {
     pub keymaps: Option<Keymaps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macros: Option<MacroRecord>,
+    /// `keyboard-settings.json`: what this computer last sent to each
+    /// keyboard's own options. Restoring it never writes the keyboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard_settings: Option<KeyboardSettingsRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pomodoro: Option<PomodoroSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +211,7 @@ pub enum BackupSection {
     Lighting,
     Keymap,
     Macros,
+    KeyboardSettings,
     Screen,
     Calibration,
     Clock,
@@ -315,6 +321,9 @@ pub fn check(mut backup: Backup, in_library: &dyn Fn(&str) -> bool) -> Result<(P
     if let Some(m) = backup.macros.as_mut() {
         m.models.retain(|id, _| known(id));
     }
+    if let Some(k) = backup.keyboard_settings.as_mut() {
+        k.models.retain(|id, _| known(id));
+    }
     if let Some(l) = backup.lighting.take() {
         backup.lighting = Some(crate::lighting::check(Value::Object(l)).map_err(|_| ERR_DAMAGED.to_string())?);
     }
@@ -356,6 +365,9 @@ pub fn check(mut backup: Backup, in_library: &dyn Fn(&str) -> bool) -> Result<(P
         if m.models.values().any(|m| m.written_ms.is_some()) {
             add(BackupSection::Macros, count);
         }
+    }
+    if let Some(k) = backup.keyboard_settings.as_ref().filter(|k| !k.models.is_empty()) {
+        add(BackupSection::KeyboardSettings, k.models.len());
     }
     if !items.is_empty() {
         add(BackupSection::Screen, items.len());
@@ -409,6 +421,7 @@ pub fn collect(app: &AppHandle, with_addresses: bool) -> Result<Backup, String> 
         b.clock = Some(ClockBackup { auto_sync: snap.clock.auto_sync });
         b.keymaps = Some(snap.keymaps.clone());
         b.macros = Some(snap.macros.clone());
+        b.keyboard_settings = Some(snap.keyboard_settings.clone());
     }
     b.pomodoro = Some(app.state::<Arc<PomodoroHandle>>().state()?.settings);
     b.gauges = Some(app.state::<Arc<GaugesHandle>>().state()?.settings);
@@ -581,6 +594,12 @@ pub fn apply(app: &AppHandle, pending: Pending, sections: &[BackupSection]) -> B
             store.merge(p.profiles.clone(), now_ms())
         });
     }
+    if let Some(k) = b.keyboard_settings {
+        run(BackupSection::KeyboardSettings, &mut out, &mut || {
+            // The record only: this never writes the keyboard's memory.
+            device.call(|reply| Request::RestoreKeyboardSettings { settings: k.clone(), reply }).map(|_: ()| 0)
+        });
+    }
     if want(BackupSection::Keymap) {
         out.keymaps = b
             .keymaps
@@ -609,7 +628,7 @@ mod tests {
     use super::*;
     use crate::calendar::CalendarSourceBackup;
     use crate::dto::CalendarSettings;
-    use crate::settings::{StoredKeymap, StoredLayer, StoredMacro, StoredMacros, StoredStep};
+    use crate::settings::{StoredKeyboardSettings, StoredKeymap, StoredLayer, StoredMacro, StoredMacros, StoredStep};
     use kb_core::keymap::LayerMap;
     use kb_protocol::sonix::keymap::KeyAction;
     use kb_protocol::sonix::macros::{MacroStep, StepKind};
@@ -647,6 +666,22 @@ mod tests {
             },
         );
         b.macros = Some(macros);
+        let mut settings = KeyboardSettingsRecord::default();
+        settings.models.insert(
+            MODEL.into(),
+            StoredKeyboardSettings::new(
+                crate::settings::KeyboardSettingsValues {
+                    fn_switch: 1,
+                    sleep_time: 3,
+                    key_respondtime: 4,
+                    locks: [true, false, true],
+                },
+                Some(1),
+                crate::settings::KeyboardSettingsSource::Keymotion,
+            ),
+        );
+        settings.models.insert("unknown-model".into(), StoredKeyboardSettings::assumed_default());
+        b.keyboard_settings = Some(settings);
         b.pomodoro = Some(PomodoroSettings::default());
         b.gauges = Some(GaugesSettings::default());
         b.music = Some(MusicSettings {
@@ -735,6 +770,7 @@ mod tests {
         let count = |s| summary.sections.iter().find(|i| i.section == s).map(|i| i.count);
         assert_eq!(count(BackupSection::Keymap), Some(1));
         assert_eq!(count(BackupSection::Macros), Some(1));
+        assert_eq!(count(BackupSection::KeyboardSettings), Some(1), "the unknown model is left out");
         assert_eq!(count(BackupSection::Screen), Some(2), "the factory animation never comes in");
         assert_eq!(count(BackupSection::Reminders), Some(1));
         assert_eq!(count(BackupSection::Calendar), Some(0), "settings only: no addresses in the file");
@@ -744,6 +780,10 @@ mod tests {
         assert_eq!(summary.screen_new, 1, "one picture is in the library already");
         assert_eq!(pending.items.len(), 2);
         assert!(!pending.backup.keymaps.as_ref().unwrap().models.contains_key("unknown-model"));
+        assert!(
+            !pending.backup.keyboard_settings.as_ref().unwrap().models.contains_key("unknown-model"),
+            "a settings record for an unknown model is left out too"
+        );
         assert!(pending.backup.screen.is_none(), "the encoded copy is not kept");
     }
 

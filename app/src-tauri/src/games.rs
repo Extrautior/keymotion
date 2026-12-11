@@ -525,6 +525,8 @@ struct Inner {
     /// What the device and the live screen were told about leaving the
     /// keyboard alone.
     quiet_sent: Quiet,
+    /// What the device was last told about the game session (`Request::SetGameSession`).
+    session_sent: bool,
     /// The session's game is not in front (Alt+Tab to other work).
     away: bool,
     /// The first pass looked for a game card left on the screen from before
@@ -601,6 +603,7 @@ impl GamesHandle {
             programs: Vec::new(),
             last_tick: 0.0,
             quiet_sent: Quiet::Off,
+            session_sent: false,
             away: false,
             startup_checked: false,
             dirty: true,
@@ -1192,6 +1195,10 @@ impl GamesHandle {
             None => {}
         }
         let in_session = inner.tracker.session.is_some();
+        if inner.session_sent != in_session {
+            inner.session_sent = in_session;
+            let _ = device.send(Request::SetGameSession(in_session));
+        }
         // The lights follow the window: away from the game its keys and the
         // match's lights wait. The desktop and Alt+Tab change nothing.
         match (&inner.tracker.session, &in_front) {
@@ -1323,6 +1330,10 @@ impl GamesHandle {
         let inner = &mut *guard;
         inner.last_tick = 0.0;
         self.set_quiet(inner, device, Quiet::Off);
+        if inner.session_sent {
+            inner.session_sent = false;
+            let _ = device.send(Request::SetGameSession(false));
+        }
         if let Some(record) = inner.tracker.stop(now) {
             tracing::info!("game session ended (turned off)");
             let start = record.start_ms;

@@ -127,7 +127,7 @@ export function Welcome() {
         <figure className="flex w-[190px] flex-col items-center justify-center gap-2">
           <figcaption className="text-[12px] text-ink-3">{t("welcome.back")}</figcaption>
           <div className="w-[180px]">
-            <ModeSwitch value="usb" target />
+            <ModeSwitch value="dongle" target />
           </div>
         </figure>
       </section>

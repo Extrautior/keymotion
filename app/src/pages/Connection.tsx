@@ -9,8 +9,10 @@ import { Bluetooth, Check, Radio, Usb, type LucideIcon } from "lucide-react";
 import type { Connection as Conn } from "../bindings/Connection";
 import type { Feature } from "../bindings/Feature";
 import type { KeyboardInfo } from "../bindings/KeyboardInfo";
+import type { ReceiverLink } from "../bindings/ReceiverLink";
 import { ClockCard } from "../components/ClockCard";
 import { KeyboardBackups } from "../components/KeyboardBackups";
+import { KeyboardSettingsCard } from "../components/KeyboardSettingsCard";
 import { BetaNote, KeyboardNotices } from "../components/KeyboardNotices";
 import { ModeSwitch } from "../components/ModeSwitch";
 import { GuideEntry } from "../components/TestGuide";
@@ -22,8 +24,16 @@ const COLUMNS: Conn[] = ["usb", "dongle", "bluetooth"];
 export const CONNECTION_ICON: Record<Conn, LucideIcon> = { usb: Usb, dongle: Radio, bluetooth: Bluetooth };
 
 /** One sentence on what this connection allows. */
-export function connectionSummary(c: Conn): MessageKey {
-  return c === "usb" ? "conn.summary.usb" : c === "dongle" ? "conn.summary.dongle" : "conn.summary.bluetooth";
+/** The receiver's line also says whether the keyboard behind it answered. */
+export function connectionSummary(c: Conn, link?: ReceiverLink): MessageKey {
+  if (c === "dongle") {
+    return link === "reachable"
+      ? "conn.summary.dongle.reachable"
+      : link === "unreachable"
+        ? "conn.summary.dongle.unreachable"
+        : "conn.summary.dongle";
+  }
+  return c === "usb" ? "conn.summary.usb" : "conn.summary.bluetooth";
 }
 
 type Cell = "yes" | "no" | "last";
@@ -41,10 +51,14 @@ const ROWS: Row[] = [
   { label: "conn.row.typing", cell: () => "yes" },
   { label: "conn.row.lighting", cell: has("lighting") },
   { label: "conn.row.keymap", cell: (_, f) => (f.includes("keymap") && f.includes("macros") ? "yes" : "no") },
+  { label: "conn.row.settings", cell: has("settings") },
   { label: "conn.row.screen", cell: has("screen") },
   { label: "conn.row.clock", cell: has("clock") },
   // Real-time frames exist only on the cable (none over the receiver).
   { label: "conn.row.live", cell: (m, f) => (m === "usb" && f.includes("lighting") ? "yes" : "no") },
+  // Music lighting: real-time frames on the cable, the `0B 1C` stream
+  // (RAM only, verified 2026-12-11) through the receiver.
+  { label: "conn.row.music", cell: (m, f) => (m !== "bluetooth" && f.includes("lighting") ? "yes" : "no") },
   {
     label: "conn.row.battery",
     // Over USB a keyboard of the "04 xx" family reports no battery (its
@@ -66,6 +80,8 @@ export function Connection({ kb }: { kb: KeyboardInfo }) {
   if (kb.firmware) details.push(["conn.firmware", kb.firmware, "num"]);
   // A keyboard that reports its battery on the cable ("AA"): its own reading.
   if (kb.connection === "usb" && kb.batteryOverUsb && kb.battery) details.push(["conn.battery", percent(kb.battery.percent), "num"]);
+  // Through the receiver: the battery read there (the last one, if the keyboard sleeps now).
+  if (kb.connection === "dongle" && kb.battery) details.push(["conn.battery", percent(kb.battery.percent), "num"]);
   if (kb.bleName) details.push(["overview.mode.btName", kb.bleName]);
   if (channel) details.push(["overview.mode.channel", `${channel} / 3`, "num"]);
   if (kb.bleAddress) details.push(["overview.mode.btAddress", kb.bleAddress, "mono text-[12px]"]);
@@ -86,7 +102,7 @@ export function Connection({ kb }: { kb: KeyboardInfo }) {
             <Icon size={20} className="text-signal" aria-hidden />
             {t(connectionKey(kb.connection))}
           </span>
-          <p className="text-[13px] text-ink-2">{t(connectionSummary(kb.connection))}</p>
+          <p className="text-[13px] text-ink-2">{t(connectionSummary(kb.connection, kb.receiverLink))}</p>
           {details.length > 0 && (
             <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-[13px]">
               {details.map(([label, value, cls]) => (
@@ -170,8 +186,15 @@ export function Connection({ kb }: { kb: KeyboardInfo }) {
         </div>
       </section>
 
+      {(kb.connection === "dongle" || kb.connection === "usb") && <KeyboardSettingsCard kb={kb} />}
+
       {(kb.features.includes("clock") || featuresOf("usb").includes("clock")) && (
-        <ClockCard usb={kb.features.includes("clock")} blocked={writeBlock(kb, t)} aa={kb.protocol === "ajazz-aa"} />
+        <ClockCard
+          usb={kb.features.includes("clock")}
+          wireless={kb.connection === "dongle"}
+          blocked={writeBlock(kb, t)}
+          aa={kb.protocol === "ajazz-aa"}
+        />
       )}
 
       {kb.protocol === "ajazz-aa" && kb.connection === "usb" && <KeyboardBackups kb={kb} />}

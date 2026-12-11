@@ -16,7 +16,17 @@ type SyncState = { kind: "idle" | "busy" | "ok" } | { kind: "error"; message: st
  * way; the card then explains how to enable it. `blocked`: why nothing is
  * written to the keyboard now (an "AA" keyboard Keymotion only reads).
  */
-export function ClockCard({ usb, blocked = null, aa = false }: { usb: boolean; blocked?: string | null; aa?: boolean }) {
+export function ClockCard({
+  usb,
+  wireless = false,
+  blocked = null,
+  aa = false,
+}: {
+  usb: boolean;
+  wireless?: boolean;
+  blocked?: string | null;
+  aa?: boolean;
+}) {
   const t = useT();
   const ago = useAgo();
   const locale = useApp((s) => s.locale);
@@ -73,7 +83,9 @@ export function ClockCard({ usb, blocked = null, aa = false }: { usb: boolean; b
         <p className="mt-1 text-[12px] leading-relaxed text-ink-3">
           {/* On an "AA" keyboard, setting the clock isn't known to switch
               the screen to its clock page. */}
-          {!usb ? t("clock.needsUsb") : (blocked ?? t(aa ? "clock.note.aa" : "clock.note"))}
+          {!usb
+            ? t("clock.needsUsb")
+            : (blocked ?? t(aa ? "clock.note.aa" : wireless ? "clock.note.wireless" : "clock.note"))}
         </p>
         <div aria-live="polite" className="text-[12px]">
           {sync.kind === "ok" && <span className="text-ok">{t("clock.synced")}</span>}

@@ -76,12 +76,30 @@ capabilities = ["lighting", "per-key-rgb", "keymap", "macros", "screen", "clock"
 verified = false
 verified_firmware = []
 
+# The 2.4 GHz receiver (USB revision 0x0136 seen; that is the receiver's,
+# not the keyboard's firmware). Two FF60 collections: MI_03 with 32-byte
+# output/input reports is the command channel, MI_04 with 64-byte ones has
+# no known role and is never written (kb_core::classify tells them apart by
+# layout). Measured 2026-12-10 on the owner's receiver: the battery read
+# `20 01` answered (92 %) on its second send. The global lighting effect
+# `05 10` was verified the same day in an owner-approved test (stored,
+# survives a power cycle). One key frame `03 04`/`0D 04 IDX ENTRY` (verified
+# 2026-12-10: numpad / → B and the Fn layer's Fn + numpad / → B, acknowledged
+# in 23 ms, kept through a power cycle) is stored, so the receiver takes key
+# writes on both layers. Macro pages `09 SIZE PAGE` (a 17-page image typing
+# "hi", bound with a key frame, kept through a power cycle, every page
+# echoed) are stored too, so the receiver takes whole macro uploads. The
+# whole layer (`10`/`12`, 21 pages) and per-key colours (`05 10 00 80` then
+# `14` pages) were verified 2026-12-11, and so was the clock `0C 10` (it set
+# the screen clock); per-key colours and the clock are offered now.
+# Music `0B 1C` is RAM only, streamed, and not a stored write.
 [[modes]]
 kind = "dongle"
 vid = 0x0C45
 pid = 0xFEFE
+product_contains = "AK980 PRO 2.4G"
 command_usage_page = 0xFF60
-capabilities = ["lighting", "clock", "battery"]
+capabilities = ["lighting", "per-key-rgb", "clock", "battery", "keymap", "macros", "settings"]
 verified = false
 
 [[modes]]

@@ -38,6 +38,12 @@
 //! * Whether a file `keymotion-cli` is asked to read stays on this computer
 //!   ([`local`]): what a drive letter stands for, what kind of link a
 //!   folder is, without following it or reaching the network.
+//! * Each program's volume on the default speakers, from Core Audio's
+//!   audio sessions, changed for one program only and never for the
+//!   speakers themselves ([`audio_sessions`]).
+//! * The dial on the keyboard's 2.4 GHz receiver, the collection Windows
+//!   calls a radial controller, watched through raw input without taking a
+//!   report from anyone ([`dial`]).
 //!
 //! Types holding COM or PDH handles are not `Send`: make them on the thread
 //! that uses them.
@@ -45,7 +51,9 @@
 #![allow(unsafe_code)]
 
 pub mod appid;
+pub mod audio_sessions;
 pub mod copies;
+pub mod dial;
 pub mod foreground;
 pub mod games;
 pub mod icon;

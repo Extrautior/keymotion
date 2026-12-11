@@ -41,6 +41,21 @@ pub fn is_aa_display_shape(desc: &[u8]) -> bool {
     s.output == 4104 && s.input == 64 && !s.has_report_ids
 }
 
+/// The 2.4 GHz receiver's command collection (`MI_03`, FF60): 32-byte
+/// output requests and 32-byte input replies, no feature report, no report
+/// IDs. Measured on the owner's receiver (research/ak980-hid-capabilities.json).
+pub fn is_receiver_command_shape(desc: &[u8]) -> bool {
+    let s = report_shape(desc);
+    s.output == 32 && s.input == 32 && s.feature == 0 && !s.has_report_ids
+}
+
+/// The receiver's other FF60 collection (`MI_04`): 64-byte output and
+/// input, no feature report. Its role is unknown; nothing is sent to it.
+pub fn is_receiver_aux_shape(desc: &[u8]) -> bool {
+    let s = report_shape(desc);
+    s.output == 64 && s.input == 64 && s.feature == 0 && !s.has_report_ids
+}
+
 /// Whether a collection with this report descriptor can be `role` for a
 /// keyboard of `protocol`. A standard collection (keyboard, consumer...)
 /// never fits: nothing is sent on one.

@@ -91,6 +91,10 @@ pub enum Capability {
     Screen,
     Clock,
     Battery,
+    /// The keyboard's own options (Fn switch, sleep, key response, the
+    /// shortcut locks) over the 2.4 GHz receiver's `07 10` frame. The
+    /// cable's `Options` is a different, unbuilt firmware frame.
+    Settings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -484,7 +488,13 @@ mod tests {
 
     #[test]
     fn dongle_and_bluetooth_split_by_bus() {
-        let base = InterfaceProbe { vid: 0x0C45, pid: 0xFEFE, usage_page: 0xFF60, product: None, bus: Bus::Usb };
+        let base = InterfaceProbe {
+            vid: 0x0C45,
+            pid: 0xFEFE,
+            usage_page: 0xFF60,
+            product: Some("AJAZZ AK980 PRO 2.4G"),
+            bus: Bus::Usb,
+        };
         let dongle = match_interface(models(), &base).unwrap();
         assert_eq!(dongle.mode.kind, ConnectionKind::Dongle);
         assert_eq!(dongle.role, InterfaceRole::Command);
@@ -493,6 +503,19 @@ mod tests {
         let ble = match_interface(models(), &ble).unwrap();
         assert_eq!(ble.mode.kind, ConnectionKind::Bluetooth);
         assert_eq!(ble.role, InterfaceRole::Standard);
+        // Bluetooth reports no product string to match.
+        let ble = InterfaceProbe { usage_page: 0x0001, bus: Bus::Bluetooth, product: None, ..base };
+        assert_eq!(match_interface(models(), &ble).unwrap().mode.kind, ConnectionKind::Bluetooth);
+    }
+
+    #[test]
+    fn the_receiver_must_name_itself() {
+        // 0C45:FEFE is shared with other products' receivers.
+        let probe = |product| InterfaceProbe { vid: 0x0C45, pid: 0xFEFE, usage_page: 0xFF60, product, bus: Bus::Usb };
+        assert!(match_interface(models(), &probe(None)).is_none());
+        assert!(match_interface(models(), &probe(Some("Other 2.4G"))).is_none());
+        let m = match_interface(models(), &probe(Some("ajazz ak980 pro 2.4g"))).unwrap();
+        assert_eq!(m.mode.kind, ConnectionKind::Dongle);
     }
 
     #[test]

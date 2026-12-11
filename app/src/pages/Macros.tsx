@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Circle, Info, Keyboard, Lock, MousePointerClick, Plus, Square, Trash2, Usb, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Circle, Info, Keyboard, Lock, MousePointerClick, Plus, Radio, Square, Trash2, Usb, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { KeyboardInfo } from "../bindings/KeyboardInfo";
 import type { KeymapCatalog } from "../bindings/KeymapCatalog";
@@ -61,6 +61,10 @@ function useBoundKeys(kb: KeyboardInfo, slot: number | null): { layer: KeymapLay
 export function Macros({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const usb = kb.connection === "usb" && kb.hasCommandChannel && kb.features.includes("macros");
+  // Behind the 2.4 GHz receiver the whole macro set is one stored upload;
+  // unchanged macros are not re-sent.
+  const wireless = kb.connection === "dongle" && kb.features.includes("macros");
+  const canSave = usb || wireless;
   const catalog = useCatalog();
   const { draft, limits, selected, select, create, recordId, saved, save, discard, fixed } = useMacros();
   const loaded = saved !== null && recordId === kb.recordId;
@@ -83,8 +87,11 @@ export function Macros({ kb }: { kb: KeyboardInfo }) {
         <Memory used={used} budget={budget} />
       </header>
 
-      {!usb && (
+      {!canSave && (
         <InfoBar tone="warn" icon={<Usb size={20} strokeWidth={1.6} />} title={t("mc.needsUsb")} data="usb" />
+      )}
+      {wireless && (
+        <InfoBar icon={<Radio size={20} strokeWidth={1.6} />} title={t("mc.wireless")} data="wireless" />
       )}
       <KeyboardNotices kb={kb} />
 
@@ -120,7 +127,7 @@ export function Macros({ kb }: { kb: KeyboardInfo }) {
       <ActionBar
         changes={changed > 0 ? t("bar.macrosChanged", { count: changed }) : null}
         blocked={readOnly ?? (used > budget ? t("mc.overBudget") : null)}
-        canSave={usb && loaded}
+        canSave={canSave && loaded}
         onSave={save}
         onRevert={discard}
       />

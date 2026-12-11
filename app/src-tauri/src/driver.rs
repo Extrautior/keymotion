@@ -450,6 +450,23 @@ impl Ports {
         }
     }
 
+    /// Open the 2.4 GHz receiver's command channel at `path`, after
+    /// `kb_core::receiver::open_channel` checked its layout (nothing is sent
+    /// before). The simulator has no receiver.
+    pub fn open_receiver(&self, path: &str) -> std::result::Result<kb_core::receiver::Receiver, String> {
+        match self {
+            Self::Hid(Some(hid)) => {
+                let iface = hid.interfaces().into_iter().find(|i| i.path == path).ok_or("receiver disconnected")?;
+                kb_core::receiver::open_channel(hid, &iface)
+                    .map(kb_core::receiver::Receiver::new)
+                    .map_err(|e| e.to_string())
+            }
+            Self::Hid(None) => Err("HID unavailable".into()),
+            #[cfg(any(test, feature = "sim"))]
+            Self::Sim(_) => Err("the simulator has no receiver".into()),
+        }
+    }
+
     /// Open the screen channel at `path` for a keyboard of `protocol`.
     pub fn open_display(&self, path: &str, protocol: Protocol) -> std::result::Result<Display, String> {
         match (self, protocol) {

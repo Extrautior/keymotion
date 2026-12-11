@@ -36,6 +36,7 @@ mod now_playing;
 mod official_driver;
 mod pomodoro;
 mod profiles;
+mod receiver;
 mod recur;
 mod reminders;
 mod screen_lib;
@@ -56,11 +57,11 @@ use dto::{
     AgentApp, AgentAppPlan, AgentConnectOutcome, AgentConnectPlan, AgentConnections, AgentDisconnectOutcome, AgentLook,
     AgentSettings, AgentsState, AutoProfileSettings, AutoProfileState, BackgroundSettings, CalendarSettings,
     CalendarState, Calibration, CalibrationInfo, ClockStatus, CrashNote, EffectInfo, EffectRequest, FlashWrite,
-    GamesSettings, GamesState, GaugesSettings, GaugesState, IssueKind, KeyAssignment, KeyboardInfo, KeymapCatalog,
-    KeymapLayer, KeymapState, LedColor, LivePlan, LiveState, MacroInfo, MacrosState, MirrorHint, MusicSettings,
-    MusicState, PomodoroSettings, PomodoroState, Reminder, ReminderSettings, ReminderState, ScreenItem, ScreenItemKind,
-    ScreenState, SettingsReset, SongStop, ThemePreference, TrayTexts, UiEnvironment, UnsupportedKeyboard, UpdateMode,
-    UpdateState, WindowsPage,
+    GamesSettings, GamesState, GaugesSettings, GaugesState, IssueKind, KeyAssignment, KeyboardInfo,
+    KeyboardSettingsState, KeymapCatalog, KeymapLayer, KeymapState, LedColor, LivePlan, LiveState, MacroInfo,
+    MacrosState, MirrorHint, MusicSettings, MusicState, PomodoroSettings, PomodoroState, Reminder, ReminderSettings,
+    ReminderState, ScreenItem, ScreenItemKind, ScreenState, SettingsReset, SongStop, ThemePreference, TrayTexts,
+    UiEnvironment, UnsupportedKeyboard, UpdateMode, UpdateState, WindowsPage,
 };
 use games::GamesHandle;
 use gauges::GaugesHandle;
@@ -72,6 +73,7 @@ use pomodoro::{PomodoroAction, PomodoroHandle};
 use profiles::{PartLoaded, ProfilePart, ProfileParts, ProfileSaved, ProfileStore, ProfilesState};
 use reminders::RemindersHandle;
 use screen_lib::ScreenLibrary;
+use settings::KeyboardSettingsValues;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -761,6 +763,27 @@ pub(crate) fn usb_model(app: &AppHandle) -> Option<String> {
         .map(|k| k.model_id.clone())
 }
 
+/// The model of the keyboard behind the 2.4 GHz receiver when no keyboard
+/// is on the cable and it takes lighting effects (the one part of a profile
+/// that can go over the air: receiver.rs).
+pub(crate) fn wireless_model(app: &AppHandle) -> Option<String> {
+    let device = app.try_state::<Arc<DeviceHandle>>()?;
+    let snap = device.snapshot.lock().ok()?;
+    if snap.keyboards.iter().any(|k| k.connection == dto::Connection::Usb) {
+        return None;
+    }
+    snap.keyboards
+        .iter()
+        .find(|k| k.connection == dto::Connection::Dongle && k.features.contains(&dto::Feature::Lighting))
+        .map(|k| k.model_id.clone())
+}
+
+/// The keyboard a profile switch writes to: on the cable, else behind the
+/// receiver.
+fn write_model(app: &AppHandle) -> Option<String> {
+    usb_model(app).or_else(|| wireless_model(app))
+}
+
 /// What the per-app profiles need from the rest of the app.
 struct AutoHost {
     app: AppHandle,
@@ -774,7 +797,7 @@ impl autoprofile::Host for AutoHost {
     }
 
     fn keyboard(&self) -> Option<profiles::Profile> {
-        let model = usb_model(&self.app)?;
+        let model = write_model(&self.app)?;
         let current = profile_current(&self.app, &model).ok()?;
         Some(profiles::Profile {
             id: String::new(),
@@ -802,17 +825,32 @@ impl autoprofile::Host for AutoHost {
     }
 
     fn may_write(&self) -> bool {
-        usb_model(&self.app).is_some() && !close_needs_asking(&self.app)
+        write_model(&self.app).is_some() && !close_needs_asking(&self.app)
     }
 
     fn write(&self, profile: &profiles::Profile) -> Result<u32, String> {
-        let model = usb_model(&self.app).ok_or("no keyboard on the USB cable")?;
+        let (model, wireless) = match usb_model(&self.app) {
+            Some(m) => (m, false),
+            None => (wireless_model(&self.app).ok_or("no keyboard on the USB cable or the 2.4 GHz receiver")?, true),
+        };
         let device = self.app.state::<Arc<DeviceHandle>>().inner().clone();
         let mut writer = DeviceWriter { device: &device, config_dir: self.app.path().app_config_dir().ok() };
         let mut written = 0;
         let mut skipped = false;
         // Never the screen: that is a library upload, on the live budget.
-        for part in [ProfilePart::Lighting, ProfilePart::Keymap, ProfilePart::Macros] {
+        let parts = [ProfilePart::Lighting, ProfilePart::Keymap, ProfilePart::Macros];
+        // Over the air only a lighting effect goes. A switch is all or
+        // nothing: a profile whose key mapping, macros or per-key design
+        // differ from the keyboard is not half-applied; it waits for the
+        // cable (tried again on the next switch, not held).
+        if wireless {
+            let current = profile_current(&self.app, &model)?;
+            if parts.iter().any(|&p| profile.has(p) && !profile.goes_wireless(p) && !profile.part_matches(p, &current))
+            {
+                return Err(profiles::ERR_NEEDS_CABLE.into());
+            }
+        }
+        for part in parts {
             if !profile.has(part) {
                 continue;
             }
@@ -832,7 +870,7 @@ impl autoprofile::Host for AutoHost {
     }
 
     fn on_cable(&self) -> Option<String> {
-        usb_model(&self.app)
+        write_model(&self.app)
     }
 
     fn game(&self, front: &kb_winsys::foreground::Front) -> Option<String> {
@@ -1085,6 +1123,16 @@ async fn apply_keymap(
     .map(|k| KeymapState::from(&k))
 }
 
+/// Record the keyboard behind the 2.4 GHz receiver as using its factory key
+/// layout (both layers all-default), with nothing sent to it: the user
+/// confirmed it was never remapped (or was reset). The pending save can then
+/// proceed.
+#[tauri::command]
+fn assume_factory_keymap(device: Device<'_>) -> Result<KeymapState, String> {
+    tracing::debug!("ipc: assume_factory_keymap");
+    device.call(|reply| Request::AssumeFactoryKeymap { reply }).map(|k| KeymapState::from(&k))
+}
+
 /// What the app last wrote to the macro memory of the keyboards with this
 /// record id (`KeyboardInfo.recordId`), with the limits.
 #[tauri::command]
@@ -1110,6 +1158,38 @@ async fn apply_macros(
         .await
         .map_err(|e| e.to_string())?
         .map(|m| MacrosState::from(&m))
+}
+
+/// The keyboard's own options as this app last sent them
+/// (`keyboard-settings.json`), or AJAZZ's defaults marked unconfirmed. The
+/// keyboard has no read-back, so this record is all the app knows.
+#[tauri::command]
+fn keyboard_settings_state(device: Device<'_>, record_id: String) -> KeyboardSettingsState {
+    let snap = device.snapshot.lock();
+    let stored = snap
+        .ok()
+        .and_then(|s| s.keyboard_settings.models.get(&record_id).copied())
+        .unwrap_or_else(crate::settings::StoredKeyboardSettings::assumed_default);
+    KeyboardSettingsState::from(&stored)
+}
+
+/// Store the keyboard's options over the 2.4 GHz receiver: one stored write
+/// for all six values (flash). Refused on the cable, whose frame is not
+/// verified yet. Nothing is sent when the record already matches, and the
+/// record changes only after the keyboard's echo.
+#[tauri::command]
+async fn apply_keyboard_settings(
+    device: Device<'_>,
+    settings: KeyboardSettingsValues,
+) -> Result<KeyboardSettingsState, String> {
+    tracing::debug!(?settings, "ipc: apply_keyboard_settings");
+    let handle = device.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.call(|reply| Request::ApplyKeyboardSettings { settings, reply })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|s| KeyboardSettingsState::from(&s))
 }
 
 /// Keyboard clock sync state (`clock-changed` events report updates).
@@ -2181,8 +2261,11 @@ pub fn run() {
             keymap_catalog,
             keymap_state,
             apply_keymap,
+            assume_factory_keymap,
             macros_state,
             apply_macros,
+            keyboard_settings_state,
+            apply_keyboard_settings,
             screen_state,
             screen_add,
             screen_data,

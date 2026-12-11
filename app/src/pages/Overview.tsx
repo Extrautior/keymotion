@@ -138,9 +138,10 @@ export function Overview({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const ago = useAgo();
   const usb = kb.connection === "usb";
-  // Only the receiver is seen: whether the keyboard is on behind it is not
-  // known yet, so nothing here says it is connected.
+  // Only the receiver is seen: nothing here says the keyboard is connected
+  // until it answered through it.
   const receiver = kb.connection === "dongle";
+  const receiverUp = receiver && kb.receiverLink === "reachable";
   const live = usb && kb.hasCommandChannel && kb.features.includes("lighting");
   const mirror = useMirror(live, kb.protocol);
   const pressed = usePressedKeys(kb.geometry ?? null);
@@ -154,12 +155,15 @@ export function Overview({ kb }: { kb: KeyboardInfo }) {
   const charge = useChargeState(kb, live ? mirror : null);
   const specs = useSpecs(kb);
   // On the cable, a keyboard that reports its battery ("AA") gives its own
-  // reading; otherwise the level is the last Bluetooth one.
+  // reading; a keyboard behind the receiver gives the reading from there;
+  // otherwise the level is the last Bluetooth one.
   const ownReading = usb && kb.batteryOverUsb;
   const lastRead = kb.battery
     ? ownReading
       ? t("overview.bat.own", { ago: ago(kb.battery.readAtMs) })
-      : t("overview.bat.read", { level: percent(kb.battery.percent), ago: ago(kb.battery.readAtMs) })
+      : receiver
+        ? t("overview.bat.receiver", { level: percent(kb.battery.percent), ago: ago(kb.battery.readAtMs) })
+        : t("overview.bat.read", { level: percent(kb.battery.percent), ago: ago(kb.battery.readAtMs) })
     : undefined;
   const level = useKnobLevel();
   const firmware = firmwareOf(kb);
@@ -176,7 +180,7 @@ export function Overview({ kb }: { kb: KeyboardInfo }) {
         <div className="dev-caption">
           <span className="text-[14px] font-semibold text-ink">{modelTitle(t, kb.modelId, kb.modelName)}</span>
           <span className="flex items-center gap-[7px] text-[13px] text-ink" data-pill="connection">
-            <span className={`h-2 w-2 rounded-full ${receiver ? "bg-ink-3" : "bg-ok"}`} aria-hidden />
+            <span className={`h-2 w-2 rounded-full ${receiver && !receiverUp ? "bg-ink-3" : "bg-ok"}`} aria-hidden />
             {t(connectionKey(kb.connection))}
           </span>
           {firmware && <span>{t("overview.firmware.short", { version: firmware })}</span>}
@@ -235,11 +239,27 @@ export function Overview({ kb }: { kb: KeyboardInfo }) {
         <InfoBar
           className="mt-6"
           icon={receiver ? <Radio size={20} strokeWidth={1.6} /> : <Usb size={20} strokeWidth={1.6} />}
-          title={t(receiver ? "overview.receiver.title" : "overview.unlock.title")}
+          title={t(
+            !receiver
+              ? "overview.unlock.title"
+              : kb.receiverLink === "reachable"
+                ? "overview.receiver.title.reachable"
+                : kb.receiverLink === "unreachable"
+                  ? "overview.receiver.title.unreachable"
+                  : "overview.receiver.title",
+          )}
           data={receiver ? "receiver" : "usb"}
         >
           <span className="block max-w-[80ch]" data-overview-unlock={receiver ? "receiver" : "usb"}>
-            {t(receiver ? "overview.receiver.body" : "overview.unlock.body")}
+            {t(
+              !receiver
+                ? "overview.unlock.body"
+                : kb.receiverLink === "reachable"
+                  ? "overview.receiver.body.reachable"
+                  : kb.receiverLink === "unreachable"
+                    ? "overview.receiver.body.unreachable"
+                    : "overview.receiver.body",
+            )}
           </span>
         </InfoBar>
       )}

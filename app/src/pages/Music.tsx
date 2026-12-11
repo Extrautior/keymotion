@@ -5,7 +5,7 @@
 // music goes over the system gauges (owner's decision, 2026-11-22). The pill
 // pickers sit in a <div> so they keep their own width in the column.
 
-import { AudioLines, Gamepad2, Palette, ShieldCheck, Sparkles, Usb, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, Gamepad2, Palette, Radio, ShieldCheck, Sparkles, Usb, Volume2, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { KeyboardInfo } from "../bindings/KeyboardInfo";
 import type { MusicMode } from "../bindings/MusicMode";
@@ -32,6 +32,8 @@ const MODE_HINT: Record<MusicMode, MessageKey> = {
 export function Music({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const usb = kb.connection === "usb" && kb.hasCommandChannel;
+  // Over 2.4 GHz the receiver streams the keyboard's own music frame.
+  const wireless = kb.connection === "dongle" && kb.features.includes("lighting");
   const s = useMusic((x) => x.state);
   const configure = useMusic((x) => x.configure);
   const timer = usePomodoro((x) => x.state);
@@ -75,13 +77,19 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
   const timerFront = !!timer && (timer.trying || (timer.status !== "idle" && timer.settings.lights));
   const status: MessageKey = !shown.enabled
     ? "music.status.off"
-    : !usb
+    : !usb && !wireless
       ? "music.status.noUsb"
       : timerFront && s.status === "playing"
         ? "music.status.timer"
         : (`music.status.${s.status}` as MessageKey);
-  const lit = shown.enabled && usb && s.status === "playing" && !timerFront;
+  const lit = shown.enabled && (usb || wireless) && s.status === "playing" && !timerFront;
   const twoColors = shown.palette === "two";
+  // On the receiver the keyboard runs its own music effect, fed with column
+  // levels: sensitivity and centring reach it, but the mode, palette,
+  // colours, brightness, other keys and quiet look below shape the preview
+  // only.
+  const cableOnly = wireless && !usb;
+  const previewLabel = usb ? t("music.preview") : t("music.preview.off");
 
   return (
     <div className="flex flex-col gap-6" data-music>
@@ -89,8 +97,11 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
         <h1 className="page-title">{t("nav.music")}</h1>
         <p className="page-desc">{t("music.body")}</p>
       </header>
-      {!usb && (
+      {!usb && !wireless && (
         <InfoBar tone="warn" icon={<Usb size={20} strokeWidth={1.6} />} title={t("music.noUsb")} data="usb" />
+      )}
+      {wireless && (
+        <InfoBar icon={<Radio size={20} strokeWidth={1.6} />} title={t("music.wireless")} data="wireless" />
       )}
       <LiveLightsNotice />
 
@@ -110,9 +121,9 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
           </div>
           {geometry && colors && (
             <div className="flex flex-col gap-2">
-              <span className="text-[12px] text-ink-3">{t("music.preview")}</span>
+              <span className="text-[12px] text-ink-3">{previewLabel}</span>
               <div className="w-full max-w-[760px]" data-music-preview>
-                <KeyboardView geometry={geometry} connection={kb.connection} colors={colors} compact label={t("music.preview")} />
+                <KeyboardView geometry={geometry} connection={kb.connection} colors={colors} compact label={previewLabel} />
               </div>
             </div>
           )}
@@ -121,7 +132,7 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
         {/* Settings. */}
         <div className="flex flex-col divide-y divide-line border-t border-line" data-music-settings>
           <Row icon={Sparkles} title={t("music.mode")} body={t(MODE_HINT[shown.mode])}>
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <Segmented<MusicMode>
                 label={t("music.mode")}
                 value={shown.mode}
@@ -133,6 +144,7 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
                   { value: "wave", label: t("music.mode.wave") },
                 ]}
               />
+              <CableOnly show={cableOnly} />
             </div>
             {(shown.mode === "bars" || shown.mode === "wave") && (
               <div className="flex items-start justify-between gap-3">
@@ -146,7 +158,10 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
           </Row>
           <Row icon={Palette} title={t("music.look")} body={t("music.look.body")}>
             <div className="flex flex-col gap-2">
-              <span className="text-[13px] font-medium">{t("music.palette")}</span>
+              <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
+                {t("music.palette")}
+                <CableOnly show={cableOnly} />
+              </span>
               <div>
                 <Segmented<MusicPalette>
                   label={t("music.palette")}
@@ -187,18 +202,24 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
                 format={(v) => percent(v)}
                 onChange={(sensitivity) => setDraft((d) => ({ ...d, sensitivity }))}
               />
-              <Slider
-                label={t("music.brightness")}
-                value={shown.brightness}
-                min={1}
-                max={5}
-                step={1}
-                format={(v) => `${v}/5`}
-                onChange={(brightness) => set({ brightness })}
-              />
+              <div className="flex flex-col gap-1">
+                <Slider
+                  label={t("music.brightness")}
+                  value={shown.brightness}
+                  min={1}
+                  max={5}
+                  step={1}
+                  format={(v) => `${v}/5`}
+                  onChange={(brightness) => set({ brightness })}
+                />
+                <CableOnly show={cableOnly} />
+              </div>
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-[13px] font-medium">{t("music.rest")}</span>
+              <span className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
+                {t("music.rest")}
+                <CableOnly show={cableOnly} />
+              </span>
               <div>
                 <Segmented<MusicRest>
                   label={t("music.rest")}
@@ -213,7 +234,7 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
             </div>
           </Row>
           <Row icon={Volume2} title={t("music.silence")} body={t("music.silence.body")}>
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <Segmented<MusicSilence>
                 label={t("music.silence")}
                 value={shown.silence}
@@ -224,6 +245,7 @@ export function Music({ kb }: { kb: KeyboardInfo }) {
                   { value: "dark", label: t("music.silence.dark") },
                 ]}
               />
+              <CableOnly show={cableOnly} />
             </div>
           </Row>
           <Row
@@ -282,5 +304,17 @@ function Row({
       </div>
       {nested && <div className="ml-[7px] flex flex-col gap-3 border-l-2 border-line pl-5">{children}</div>}
     </div>
+  );
+}
+
+/** "USB cable only": the setting shapes the cable look, not the keyboard's
+ *  own music effect over the 2.4 GHz receiver. */
+function CableOnly({ show }: { show: boolean }) {
+  const t = useT();
+  if (!show) return null;
+  return (
+    <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-3" data-music-cable-only>
+      {t("music.cableOnly")}
+    </span>
   );
 }

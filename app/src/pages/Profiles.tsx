@@ -87,6 +87,8 @@ export function Profiles({ kb }: { kb: KeyboardInfo }) {
   const locale = useApp((s) => s.locale);
   const modelId = kb.modelId;
   const canWrite = kb.connection === "usb" && kb.hasCommandChannel;
+  // Behind the 2.4 GHz receiver a per-app switch saves the lighting effect.
+  const wireless = kb.connection === "dongle" && kb.features.includes("lighting");
   const state = useProfiles((s) => (s.modelId === modelId ? s.state : null));
   const uploading = useScreen((s) => s.upload !== null);
   // An "AA" keyboard whose clock page the picture may replace: loading a
@@ -283,7 +285,7 @@ export function Profiles({ kb }: { kb: KeyboardInfo }) {
 
   // ---------------------------------------------------------------- view
 
-  const usbReason = !canWrite ? t("sc.needsUsbShort") : (readOnly ?? (uploading ? t("prof.load.uploadBusy") : null));
+  const usbReason = !canWrite ? t("prof.load.needsUsb") : (readOnly ?? (uploading ? t("prof.load.uploadBusy") : null));
 
   const rowProps = (p: ProfileInfo) => ({
     p,
@@ -516,7 +518,7 @@ export function Profiles({ kb }: { kb: KeyboardInfo }) {
 
       <PartsChoice t={t} parts={parts} onChange={setParts} />
 
-      <AutoProfiles profiles={state} usb={canWrite} />
+      <AutoProfiles profiles={state} usb={canWrite} wireless={wireless} />
     </div>
   );
 }

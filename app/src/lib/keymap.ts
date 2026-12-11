@@ -4,7 +4,7 @@ import type { KeyAssignment } from "../bindings/KeyAssignment";
 import type { KeymapLayer } from "../bindings/KeymapLayer";
 import type { KeymapState } from "../bindings/KeymapState";
 import { draftFits, IMPORTED, withoutFixed } from "./aaText";
-import { applyKeymap, getKeymapState } from "./ipc";
+import { applyKeymap, assumeFactoryKeymap, getKeymapState } from "./ipc";
 
 /** led → action; keys not listed use the firmware default. */
 export type LayerMap = Record<number, KeyActionInfo>;
@@ -55,6 +55,12 @@ export interface KeymapStore {
   assign: (led: number, action: KeyActionInfo, layer?: KeymapLayer) => void;
   /** Every key of `layer` back to the firmware default (in the draft). */
   resetLayer: (layer: KeymapLayer) => void;
+  /**
+   * The user confirmed the keyboard behind the 2.4 GHz receiver still has
+   * its factory layout: record both layers as all-default (nothing is sent
+   * to the keyboard), then write the pending edits.
+   */
+  assumeFactory: () => Promise<void>;
   /** Write every layer that differs from the record (flash writes). */
   save: () => Promise<void>;
   /** Drop the draft: back to what the keyboard has. */
@@ -166,6 +172,13 @@ export const useKeymap = create<KeymapStore>((set, get) => {
       const kept: LayerMap = {};
       for (const led of pinned[layer]) if (draft[layer][led]) kept[led] = draft[layer][led];
       update({ draft: { ...draft, [layer]: kept } });
+    },
+    assumeFactory: async () => {
+      // The backend writes nothing to the keyboard: this is the app's record
+      // (both layers all-default). The draft (the pending edits) stays.
+      const state = await assumeFactoryKeymap();
+      update({ ...record(state), draft: clone(get().draft) });
+      await get().save();
     },
     save: async () => {
       saving += 1;

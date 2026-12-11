@@ -509,6 +509,13 @@ impl Profile {
         }
     }
 
+    /// Part `part` can go to the keyboard behind the 2.4 GHz receiver: only
+    /// a lighting effect (receiver.rs); key mapping, macros, per-key designs
+    /// and the screen need the cable.
+    pub fn goes_wireless(&self, part: ProfilePart) -> bool {
+        part == ProfilePart::Lighting && self.lighting.as_ref().is_some_and(|l| l.settings().is_some())
+    }
+
     /// It can go to a keyboard of this model.
     pub fn fits(&self, model_id: &str) -> bool {
         self.model_id.is_empty() || self.model_id == model_id
@@ -985,6 +992,10 @@ pub trait Writer {
 /// A per-app profile whose macros were left out ([`PartLoaded::Skipped`]).
 pub const ERR_MACROS_KEPT: &str =
     "the profile's macros were not loaded: they would replace a macro made in another program";
+/// A profile switch over 2.4 GHz that would change more than the lighting
+/// effect: nothing was written; it goes when the keyboard is on the cable.
+pub const ERR_NEEDS_CABLE: &str =
+    "this profile changes key mapping, macros or per-key colours, which need the cable; nothing was written";
 
 /// The error of a part that failed: `profile part failed (keymap): …`. The
 /// UI names the part and words the cause (the backend's own error).
@@ -1704,5 +1715,28 @@ mod tests {
         assert!(check_backup(vec![alien]).unwrap().is_empty());
         let broken = Profile { lighting: Some(per_key(&[("33", "red")], 5)), ..a };
         assert_eq!(check_backup(vec![broken]).err(), Some(crate::backup::ERR_DAMAGED.into()));
+    }
+
+    #[test]
+    fn only_a_lighting_effect_goes_over_the_air() {
+        let mut p = Profile {
+            id: "p".into(),
+            name: "p".into(),
+            created_ms: 0.0,
+            updated_ms: 0.0,
+            model_id: String::new(),
+            lighting: Some(ProfileLighting::factory()),
+            keymap: Some(ProfileKeymap::default()),
+            macros: Some(vec![]),
+            screen: None,
+        };
+        assert!(p.goes_wireless(ProfilePart::Lighting));
+        for part in [ProfilePart::Keymap, ProfilePart::Macros, ProfilePart::Screen] {
+            assert!(!p.goes_wireless(part), "{part:?}");
+        }
+        p.lighting = Some(ProfileLighting::PerKey { colors: Default::default(), brightness: 5 });
+        assert!(!p.goes_wireless(ProfilePart::Lighting));
+        p.lighting = None;
+        assert!(!p.goes_wireless(ProfilePart::Lighting));
     }
 }

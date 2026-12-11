@@ -72,6 +72,14 @@ const RULES: Rule[] = [
   [/not with the keyboard simulator/i, "err.sim.start"],
   // Writes refused before anything was sent (device.rs `WriteBlock`).
   [/more than one keyboard on the usb cable/i, "err.several"],
+  // Key writes over 2.4 GHz (device.rs `apply_keymap_wireless`): a first save
+  // without a record needs the cable; a whole-layer or per-key upload may
+  // stop between pages; the keyboard behind the receiver may not answer.
+  [/connect the usb cable once: over 2\.4 ghz/i, "err.kmNeedsCableOnce"],
+  [/keymap upload interrupted|per-key upload interrupted/i, "err.keymapPartial"],
+  [/did not answer through the 2\.4 ghz receiver/i, "err.receiverNoAnswer"],
+  [/keyboard settings over the usb cable are not verified yet/i, "err.settingsCable"],
+  [/macro upload interrupted/i, "err.macroInterrupted"],
   [/another program is using the keyboard \(ajazz-driver\)/i, "err.conflict.ajazz"],
   [/another program is using the keyboard \(signalrgb\)/i, "err.conflict.signalrgb"],
   [/another program is using the keyboard \(openrgb\)/i, "err.conflict.openrgb"],
@@ -136,6 +144,11 @@ export const EXPECTED: ReadonlySet<MessageKey> = new Set<MessageKey>([
   "err.clockPage",
   "err.sim.start",
   "err.several",
+  "err.kmNeedsCableOnce",
+  "err.keymapPartial",
+  "err.receiverNoAnswer",
+  "err.settingsCable",
+  "err.macroInterrupted",
   "err.conflict.ajazz",
   "err.conflict.signalrgb",
   "err.conflict.openrgb",

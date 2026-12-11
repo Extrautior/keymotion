@@ -20,7 +20,16 @@ import { useGames } from "../lib/games";
 import { useT } from "../lib/i18n";
 import { profileName } from "../lib/profiles";
 
-export function AutoProfiles({ profiles, usb }: { profiles: ProfilesState | null; usb: boolean }) {
+export function AutoProfiles({
+  profiles,
+  usb,
+  wireless,
+}: {
+  profiles: ProfilesState | null;
+  usb: boolean;
+  /** The keyboard is behind the 2.4 GHz receiver: switches save its effect. */
+  wireless: boolean;
+}) {
   const t = useT();
   const s = useAuto((x) => x.state);
   const configure = useAuto((x) => x.configure);
@@ -34,6 +43,9 @@ export function AutoProfiles({ profiles, usb }: { profiles: ProfilesState | null
   if (!s || !profiles) return null;
   const lastError = (raw: string) => {
     if (raw === "daily limit reached") return t("auto.limit");
+    // device.rs / receiver.rs: a switch over 2.4 GHz.
+    if (raw.startsWith("this profile changes key mapping")) return t("auto.wireless.needsCable");
+    if (raw.includes("the keyboard did not answer through the 2.4 GHz receiver")) return t("auto.wireless.noAnswer");
     if (readOnly) return readOnly;
     return errorRule(raw).key.startsWith("err.aa.") ? friendlyError(raw, t, true) : t("auto.error");
   };
@@ -89,7 +101,11 @@ export function AutoProfiles({ profiles, usb }: { profiles: ProfilesState | null
           />
           <span className="text-ink-2">{status}</span>
         </div>
-        {s.settings.enabled && !usb && <p className="text-[12px] text-ink-3">{t("games.noUsb")}</p>}
+        {s.settings.enabled && !usb && (
+          <p className="text-[12px] text-ink-3" data-auto-link={wireless ? "wireless" : "none"}>
+            {t(wireless ? "auto.wireless" : "auto.noUsb")}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-3 border-t border-line px-5 py-4">

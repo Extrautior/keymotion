@@ -29,6 +29,7 @@ const SECTION_LABEL: Record<BackupSection, MessageKey> = {
   lighting: "nav.lighting",
   keymap: "nav.keymap",
   macros: "nav.macros",
+  "keyboard-settings": "settings.keyboard.title",
   screen: "sc.library",
   calibration: "cal.title",
   clock: "clock.title",

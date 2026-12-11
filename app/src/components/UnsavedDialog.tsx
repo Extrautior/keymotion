@@ -18,10 +18,13 @@ export function UnsavedDialog({ items, onCancel }: { items: UnsavedItem[]; onCan
   const t = useT();
   const kb = useActiveKeyboard();
   const usb = kb?.connection === "usb" && kb.hasCommandChannel;
+  // Lighting, key mapping and macros save through the receiver too, so the
+  // dialog offers to save there as well (the screen upload stays cable-only).
+  const wireless = kb?.connection === "dongle" && kb.hasCommandChannel;
   // An "AA" keyboard that takes no writes: like no cable, with its reason.
   const readOnly = writeBlock(kb, t);
   const needsKeyboard = items.some((i) => i.needsUsb);
-  const canSave = !needsKeyboard || (usb && !readOnly);
+  const canSave = !needsKeyboard || ((usb || wireless) && !readOnly);
   // Only writes already running: nothing to save, only to wait for.
   const writing = items.every((i) => i.running);
   const [busy, setBusy] = useState(false);

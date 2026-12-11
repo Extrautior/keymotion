@@ -59,9 +59,10 @@ pub fn app_capabilities(model: &Model, kind: ConnectionKind) -> Vec<Capability> 
 ///   yet. The "04 xx" firmware has no battery reading over USB; the "AA"
 ///   family reports the battery in its device information.
 /// - Bluetooth: no vendor channel; only the standard GATT battery service.
-/// - 2.4 GHz receiver: no driver yet (the other modes come after USB), so
-///   nothing is offered even though the model file lists what the receiver
-///   is said to carry.
+/// - 2.4 GHz receiver: the battery, the global lighting effect, key writes
+///   on both layers (and whole layers), per-key colours, macro uploads
+///   (`kb_protocol::receiver`) and the keyboard options (`07 10`). The clock
+///   and per-key colours were verified 2026-12-11 (research/WIRELESS-PROTOCOL.md).
 pub fn mode_capabilities(model: &Model, mode: &ModeSpec) -> Vec<Capability> {
     let protocol = model.protocol_of(mode);
     mode.capabilities
@@ -74,7 +75,20 @@ pub fn mode_capabilities(model: &Model, mode: &ModeSpec) -> Vec<Capability> {
                 _ => true,
             },
             ConnectionKind::Bluetooth => *c == Capability::Battery,
-            ConnectionKind::Dongle => false,
+            // The receiver's verified commands (kb_protocol::receiver): the
+            // battery, lighting, per-key colours, one key frame on either
+            // layer and whole layers, the macro pages, the keyboard options
+            // (`07 10`) and the clock.
+            ConnectionKind::Dongle => matches!(
+                c,
+                Capability::Battery
+                    | Capability::Lighting
+                    | Capability::PerKeyRgb
+                    | Capability::Keymap
+                    | Capability::Macros
+                    | Capability::Clock
+                    | Capability::Settings
+            ),
         })
         .collect()
 }
@@ -503,6 +517,27 @@ fn classify_among(
         });
         chosen.push(pick);
     }
+    // The receiver has two FF60 collections. Only the one with the command
+    // layout (32-byte reports) is its command channel; the other, and any
+    // whose layout cannot be read, stays a plain collection: nothing is
+    // sent to it, and a receiver without a fitting one offers nothing.
+    for (iface, pick) in interfaces.iter().zip(chosen.iter_mut()) {
+        let Some(m) = pick else { continue };
+        if m.mode.kind != ConnectionKind::Dongle || m.role != InterfaceRole::Command {
+            continue;
+        }
+        let desc = descriptor(iface);
+        if !desc.as_deref().is_some_and(crate::shape::is_receiver_command_shape) {
+            if !desc.as_deref().is_some_and(crate::shape::is_receiver_aux_shape) {
+                tracing::debug!(
+                    interface = iface.interface_number,
+                    shape = ?desc.as_deref().map(crate::shape::report_shape),
+                    "receiver collection is not the command channel"
+                );
+            }
+            m.role = InterfaceRole::Standard;
+        }
+    }
     Found { keyboards: group(interfaces, &chosen, ble, models), unknown: unknown_among(interfaces, &status) }
 }
 
@@ -525,6 +560,9 @@ fn probe(iface: &HidInterface) -> InterfaceProbe<'_> {
 mod tests {
     use super::*;
 
+    /// The owner's receiver's product string.
+    const RECEIVER: &str = "AJAZZ AK980 PRO 2.4G";
+
     fn iface(pid: u16, up: u16, bus: hid::Bus, product: &str) -> HidInterface {
         HidInterface {
             vid: 0x0C45,
@@ -546,7 +584,7 @@ mod tests {
         let list = [iface(0x8009, 0xFF13, hid::Bus::Usb, "SONiX AK980 PRO")];
         assert_eq!(detect(&list, &[])[0].firmware, Some(0x0138));
         // The receiver's own version is not the keyboard's.
-        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, "")];
+        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, RECEIVER)];
         assert_eq!(detect(&list, &[])[0].firmware, None);
     }
 
@@ -573,7 +611,7 @@ mod tests {
 
         // The receiver and Bluetooth do not count: nothing is written there.
         let mut mixed = one.to_vec();
-        mixed.push(iface(0xFEFE, 0xFF60, hid::Bus::Usb, ""));
+        mixed.push(iface(0xFEFE, 0xFF60, hid::Bus::Usb, RECEIVER));
         assert_eq!(wired_count(&detect(&mixed, &[])), 1);
 
         // A keyboard whose vendor channels did not show up still counts once.
@@ -625,15 +663,37 @@ mod tests {
     }
 
     #[test]
-    fn receiver_offers_nothing_until_its_driver_exists() {
-        // The receiver's vendor channel is found, but the app has no driver
-        // for it: no page may unlock and no command may be sent.
-        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, "")];
+    fn the_receiver_offers_its_battery_lighting_keymap_macros_per_key_and_clock() {
+        // Every verified command, per-key colours and the clock included.
+        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, RECEIVER)];
         let found = detect(&list, &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].connection, ConnectionKind::Dongle);
         assert!(found[0].command.is_some());
-        assert!(found[0].capabilities().is_empty());
+        assert_eq!(
+            found[0].capabilities(),
+            vec![
+                Capability::Lighting,
+                Capability::PerKeyRgb,
+                Capability::Clock,
+                Capability::Battery,
+                Capability::Keymap,
+                Capability::Macros,
+                Capability::Settings
+            ]
+        );
+        // Without a command channel, not even that.
+        let list = [iface(0xFEFE, 0x0001, hid::Bus::Usb, RECEIVER)];
+        assert!(detect(&list, &[])[0].capabilities().is_empty());
+    }
+
+    #[test]
+    fn another_receiver_with_the_same_ids_is_not_this_one() {
+        // 0C45:FEFE is used by other products' receivers too.
+        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, "SONiX 2.4G Receiver")];
+        assert!(detect(&list, &[]).is_empty());
+        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, "")];
+        assert!(detect(&list, &[]).is_empty());
     }
 
     fn collection(pid: u16, page: u16, usage: u16, product: &str) -> HidInterface {
@@ -702,6 +762,92 @@ mod tests {
                         96 00 10 91 02 c0";
     // The "AA" family's FF68: 64-byte commands, no 4096-byte pages.
     const AA_FF68: &str = "06 68 ff 09 61 a1 01 15 00 26 ff 00 75 08 95 40 09 62 81 02 95 40 09 63 91 02 c0";
+
+    /// The owner's receiver (research/ak980-hid-capabilities.json): MI_03
+    /// with 32-byte reports, MI_04 with 64-byte ones, both FF60.
+    const RX_CMD: &str = "06 60 ff 09 61 a1 01 09 62 15 00 26 ff 00 75 08 95 20 81 02 09 63 15 00 26 ff 00 75 08 \
+                          95 20 91 02 c0";
+    const RX_AUX: &str = "06 60 ff 09 61 a1 01 09 62 15 00 26 ff 00 75 08 95 40 81 02 09 63 15 00 26 ff 00 75 08 \
+                          95 40 91 02 c0";
+
+    fn receiver() -> [HidInterface; 4] {
+        let at = |page, n, path: &str| HidInterface {
+            interface_number: n,
+            path: path.into(),
+            ..iface(0xFEFE, page, hid::Bus::Usb, RECEIVER)
+        };
+        [at(0x0001, 0, "rx-kbd"), at(0x0001, 2, "rx-dial"), at(0xFF60, 3, "rx-mi03"), at(0xFF60, 4, "rx-mi04")]
+    }
+
+    fn rx_layouts(
+        mi03: Option<&'static str>,
+        mi04: Option<&'static str>,
+    ) -> impl FnMut(&HidInterface) -> Option<Vec<u8>> {
+        move |i| match i.path.as_str() {
+            "rx-mi03" => mi03.map(hex),
+            "rx-mi04" => mi04.map(hex),
+            other => panic!("{other} has no vendor layout to check"),
+        }
+    }
+
+    #[test]
+    fn the_receivers_command_channel_is_the_one_with_32_byte_reports() {
+        let found = classify(&receiver(), &[], rx_layouts(Some(RX_CMD), Some(RX_AUX)));
+        assert_eq!(found.keyboards.len(), 1);
+        let k = &found.keyboards[0];
+        assert_eq!(k.connection, ConnectionKind::Dongle);
+        assert_eq!(k.command.as_ref().map(|c| c.path.as_str()), Some("rx-mi03"));
+        assert_eq!(k.units(), 1, "MI_04 is not a second command channel");
+        assert_eq!(
+            k.capabilities(),
+            vec![
+                Capability::Lighting,
+                Capability::PerKeyRgb,
+                Capability::Clock,
+                Capability::Battery,
+                Capability::Keymap,
+                Capability::Macros,
+                Capability::Settings
+            ]
+        );
+        assert_eq!(k.firmware, None, "the receiver's revision is not the keyboard's firmware");
+
+        // Listed in the other order, the same.
+        let mut rev = receiver();
+        rev.reverse();
+        let found = classify(&rev, &[], rx_layouts(Some(RX_CMD), Some(RX_AUX)));
+        assert_eq!(found.keyboards[0].command.as_ref().map(|c| c.path.as_str()), Some("rx-mi03"));
+    }
+
+    #[test]
+    fn a_receiver_without_the_witnessed_layout_gets_no_command_channel() {
+        // Unreadable, or another receiver's layout: nothing is sent.
+        for layouts in [(None, None), (Some(RX_AUX), Some(RX_AUX)), (None, Some(RX_AUX)), (Some(FF13), None)] {
+            let found = classify(&receiver(), &[], rx_layouts(layouts.0, layouts.1));
+            assert_eq!(found.keyboards.len(), 1, "{layouts:?}");
+            let k = &found.keyboards[0];
+            assert!(k.command.is_none(), "{layouts:?}");
+            assert!(k.capabilities().is_empty(), "{layouts:?}");
+        }
+    }
+
+    #[test]
+    fn two_receivers_are_two_command_channels() {
+        // Which keyboard is meant cannot be told: the app sends to neither.
+        let second = receiver().map(|mut i| {
+            i.path.push_str("-2");
+            i
+        });
+        let both: Vec<_> = receiver().into_iter().chain(second).collect();
+        let found = classify(&both, &[], |i: &HidInterface| match i.path.trim_end_matches("-2") {
+            "rx-mi03" => Some(hex(RX_CMD)),
+            "rx-mi04" => Some(hex(RX_AUX)),
+            other => panic!("{other}"),
+        });
+        assert_eq!(found.keyboards.len(), 1);
+        assert_eq!(found.keyboards[0].units(), 2);
+        assert_eq!(wired_count(&found.keyboards), 0, "not on the cable");
+    }
 
     fn ak980_pro() -> [HidInterface; 3] {
         [
@@ -773,11 +919,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_cable_channels_are_checked() {
-        // The receiver and Bluetooth have no layout to check (nothing is sent
-        // there), so their descriptors are never read.
-        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, ""), iface(0xFEFE, 0x0001, hid::Bus::Bluetooth, "")];
-        let found = classify(&list, &[], |i| panic!("read {:04X}", i.usage_page));
+    fn only_vendor_channels_are_checked() {
+        // Bluetooth has no layout to check (nothing is sent there); of the
+        // receiver, only its FF60 collections are read.
+        let list = [iface(0xFEFE, 0xFF60, hid::Bus::Usb, RECEIVER), iface(0xFEFE, 0x0001, hid::Bus::Bluetooth, "")];
+        let found = classify(&list, &[], |i| match (i.usage_page, i.bus) {
+            (0xFF60, hid::Bus::Usb) => Some(hex(RX_CMD)),
+            _ => panic!("read {:04X}", i.usage_page),
+        });
         assert_eq!(found.keyboards.len(), 2);
         assert!(found.unknown.is_empty());
     }

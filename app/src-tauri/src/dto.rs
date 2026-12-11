@@ -1,7 +1,7 @@
 //! Types shared with the UI. `cargo test` exports them to
 //! `app/src/bindings/*.ts` through ts-rs, so the UI never re-declares them.
 
-use crate::settings::{StoredKeymap, StoredLayer, StoredMacro, StoredMacros, StoredStep};
+use crate::settings::{StoredKeyboardSettings, StoredKeymap, StoredLayer, StoredMacro, StoredMacros, StoredStep};
 use kb_core::DetectedKeyboard;
 use kb_devices::{Capability, ConnectionKind, Model};
 use kb_protocol::sonix::keymap::{KeyAction, Layer, MacroPlay, MouseButton, UsageGroup};
@@ -40,6 +40,7 @@ pub enum Feature {
     Screen,
     Clock,
     Battery,
+    Settings,
 }
 
 impl From<Capability> for Feature {
@@ -53,6 +54,7 @@ impl From<Capability> for Feature {
             Capability::Screen => Self::Screen,
             Capability::Clock => Self::Clock,
             Capability::Battery => Self::Battery,
+            Capability::Settings => Self::Settings,
         }
     }
 }
@@ -517,7 +519,27 @@ pub struct KeyboardInfo {
     /// Bluetooth only: the paired keyboard says it is connected right now.
     pub ble_connected: bool,
     pub battery: Option<Battery>,
+    /// 2.4 GHz receiver only: whether the keyboard behind it answered the
+    /// last request. Absent for other connections.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub receiver_link: Option<ReceiverLink>,
     pub geometry: Option<GeometryInfo>,
+}
+
+/// Whether the keyboard behind the 2.4 GHz receiver answers. The receiver
+/// stays plugged in while the keyboard sleeps, is off, out of range or on
+/// the cable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ReceiverLink {
+    /// Not asked yet.
+    Unknown,
+    /// The last request was answered.
+    Reachable,
+    /// The last request was not.
+    Unreachable,
 }
 
 impl KeyboardInfo {
@@ -569,6 +591,7 @@ impl KeyboardInfo {
             ble_address: k.ble.as_ref().map(|b| b.address_text.clone()),
             ble_connected: k.connection == ConnectionKind::Bluetooth && k.ble.as_ref().is_some_and(|b| b.connected),
             battery,
+            receiver_link: None,
             geometry: m.geometry.as_ref().map(GeometryInfo::from_model),
         }
     }
@@ -608,7 +631,8 @@ mod tests {
             interface_number: -1,
             bus,
             manufacturer: None,
-            product: None,
+            // The receiver names itself (it shares its ids with other boards).
+            product: (pid == 0xFEFE && bus == Bus::Usb).then(|| "AJAZZ AK980 PRO 2.4G".into()),
             serial: None,
             path: format!("path-{pid:x}-{usage_page:x}"),
         }
@@ -657,9 +681,12 @@ mod tests {
         assert_eq!(l.macro_budget, MacroBudgetRule::Ff13);
         assert_eq!(l.screen, ScreenFrameLimits { max_frames: 140, proven_frames: 135, page_ms: 145 });
         assert_eq!(l.key_actions, KeyActionSupport { disabled: true, hold_macro: true, double_click: true });
-        // One entry per connection, as before: what each mode offers.
+        // One entry per connection, as before: what each mode offers. The
+        // receiver offers its battery, lighting effects, per-key colours,
+        // the clock, key writes, macro uploads and the keyboard options (the
+        // commands verified on it).
         let modes: Vec<(Connection, usize)> = info.modes.iter().map(|m| (m.connection, m.features.len())).collect();
-        assert_eq!(modes, vec![(Connection::Usb, 6), (Connection::Dongle, 0), (Connection::Bluetooth, 1)]);
+        assert_eq!(modes, vec![(Connection::Usb, 6), (Connection::Dongle, 7), (Connection::Bluetooth, 1)]);
 
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["protocol"], "sonix-ff13");
@@ -1303,6 +1330,59 @@ impl From<&StoredKeymap> for KeymapState {
             fn_layer: (&k.fn_layer).into(),
             read_ms: k.read_ms.map(|ms| ms as f64),
             source: k.source.clone(),
+        }
+    }
+}
+
+/// Where a keyboard's stored options came from (`settings.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum KeyboardSettingsSource {
+    Keymotion,
+    AjazzImport,
+    AssumedDefault,
+}
+
+impl From<crate::settings::KeyboardSettingsSource> for KeyboardSettingsSource {
+    fn from(s: crate::settings::KeyboardSettingsSource) -> Self {
+        match s {
+            crate::settings::KeyboardSettingsSource::Keymotion => Self::Keymotion,
+            crate::settings::KeyboardSettingsSource::AjazzImport => Self::AjazzImport,
+            crate::settings::KeyboardSettingsSource::AssumedDefault => Self::AssumedDefault,
+        }
+    }
+}
+
+/// The keyboard's own options as this app last sent them (or AJAZZ's
+/// defaults, unconfirmed). All six go in one stored write over 2.4 GHz.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct KeyboardSettingsState {
+    /// 0 = Momentary, 1 = Toggle.
+    pub fn_switch: u8,
+    /// 0 = never, 1 = 1 min, 2 = 5 min, 3 = 30 min.
+    pub sleep_time: u8,
+    /// 1–5 ("Level N").
+    pub key_respondtime: u8,
+    /// [disable Alt+Tab, disable Alt+F4, disable Win key].
+    pub locks: [bool; 3],
+    /// Unix ms of the last confirmed write; `null` when this app never
+    /// wrote them (`source` says where they come from).
+    pub written_ms: Option<f64>,
+    pub source: KeyboardSettingsSource,
+}
+
+impl From<&StoredKeyboardSettings> for KeyboardSettingsState {
+    fn from(s: &StoredKeyboardSettings) -> Self {
+        Self {
+            fn_switch: s.values.fn_switch,
+            sleep_time: s.values.sleep_time,
+            key_respondtime: s.values.key_respondtime,
+            locks: s.values.locks,
+            written_ms: s.written_ms.map(|ms| ms as f64),
+            source: s.source.into(),
         }
     }
 }

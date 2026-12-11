@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Info, Keyboard, Lock, Mouse, RotateCcw, Usb } from "lucide-react";
+import { AlertTriangle, Ban, Info, Keyboard, Lock, Mouse, Radio, RotateCcw, Usb } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { KeyActionInfo } from "../bindings/KeyActionInfo";
 import type { KeyActionSupport } from "../bindings/KeyActionSupport";
@@ -12,6 +12,7 @@ import { InfoBar, Segmented, Tabs } from "../components/controls";
 import { KeyboardView, type Legend } from "../components/KeyboardView";
 import { KeyboardNotices } from "../components/KeyboardNotices";
 import { useWriteBlock } from "../lib/aa";
+import { friendlyError } from "../lib/errors";
 import { getKeymapCatalog } from "../lib/ipc";
 import { useAgo, useT, type MessageKey } from "../lib/i18n";
 import { FN_USAGE, normalize, sameAction, usageAction, useKeymap, type LayerMap } from "../lib/keymap";
@@ -49,13 +50,34 @@ function useCatalog(): KeymapCatalog | null {
 export function Keymap({ kb }: { kb: KeyboardInfo }) {
   const t = useT();
   const usb = kb.connection === "usb" && kb.hasCommandChannel && kb.features.includes("keymap");
+  // Behind the 2.4 GHz receiver both layers are editable: only the changed
+  // keys are sent, and more than 16 changes send the whole layer at once.
+  const wireless = kb.connection === "dongle" && kb.features.includes("keymap");
+  const canEdit = usb || wireless;
   const catalog = useCatalog();
   const { layer, setLayer, saved, selected, select, recordId, save, discard } = useKeymap();
   const loaded = saved !== null && recordId === kb.recordId;
   const keys = kb.geometry?.keys ?? [];
   const selectedKey = keys.find((k) => k.led === selected) ?? null;
   const changed = useKeymap((s) => countChanges(s.draft, s.saved));
-  const blocked = useWriteBlock(kb);
+  const writtenMs = useKeymap((s) => s.writtenMs);
+  const assumeFactory = useKeymap((s) => s.assumeFactory);
+  const [assumeError, setAssumeError] = useState<string | null>(null);
+  const confirmFactory = async () => {
+    setAssumeError(null);
+    try {
+      await assumeFactory();
+    } catch (e) {
+      setAssumeError(friendlyError(e, t));
+    }
+  };
+  const writeBlock = useWriteBlock(kb);
+  // No record of the layout (a first save, or a layer never written): over
+  // the receiver the keyboard cannot report it, so the user can confirm the
+  // factory layout instead of taking the cable once.
+  const noRecord = wireless && loaded && (writtenMs.base === null || writtenMs.fn === null);
+  const needsDefault = noRecord && changed > 0;
+  const blocked = needsDefault ? t("km.assume.blocked") : writeBlock;
 
   return (
     <div className="@container flex flex-col gap-5">
@@ -74,9 +96,28 @@ export function Keymap({ kb }: { kb: KeyboardInfo }) {
         />
       </header>
 
-      {!usb && (
+      {!canEdit && (
         <InfoBar tone="warn" icon={<Usb size={20} strokeWidth={1.6} />} title={t("km.needsUsb")} data="usb" />
       )}
+      {wireless && (
+        <InfoBar icon={<Radio size={20} strokeWidth={1.6} />} title={t("km.wireless")} data="wireless" />
+      )}
+      {needsDefault && (
+        <InfoBar
+          tone="warn"
+          icon={<AlertTriangle size={20} strokeWidth={1.6} />}
+          title={t("km.assume.title")}
+          data="assume"
+          actions={
+            <button type="button" className="btn-primary" onClick={() => void confirmFactory()}>
+              {t("km.assume.confirm")}
+            </button>
+          }
+        >
+          {t("km.assume.body")}
+        </InfoBar>
+      )}
+      {assumeError && <InfoBar tone="error" title={assumeError} data="assume-error" />}
       <KeyboardNotices kb={kb} />
 
       <Plate kb={kb} layer={layer} catalog={catalog} onSelect={select} selected={selected} />
@@ -100,7 +141,7 @@ export function Keymap({ kb }: { kb: KeyboardInfo }) {
       <ActionBar
         changes={changed > 0 ? t("bar.keysChanged", { count: changed }) : null}
         blocked={blocked}
-        canSave={usb && loaded}
+        canSave={canEdit && loaded}
         onSave={save}
         onRevert={discard}
       />

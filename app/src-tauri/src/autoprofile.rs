@@ -972,6 +972,33 @@ mod tests {
         assert_eq!(to_write(&quiet, &s, true, None), None, "no write, not even going back");
     }
 
+    /// The receiver's radio silence during a game session (receiver.rs
+    /// `Allowed::gaming`) holds background reads only: a game that is not
+    /// in quiet mode still gets its profile while its own session runs.
+    #[test]
+    fn a_game_session_does_not_hold_the_games_own_profile() {
+        let rules = vec![AutoRule { writes: true, ..rule(AUTO_RULE_GAMES, "games") }];
+        let s = AutoProfileSettings { rules: rules.clone(), ..AutoProfileSettings::default() };
+        let racer = Front {
+            pid: 7,
+            name: "racer.exe".into(),
+            path: Some(r"D:\Games\Racer\racer.exe".into()),
+            class: "GameWindow".into(),
+            covers_monitor: true,
+            minimized: false,
+        };
+        let t = program_target(&rules, &racer, Some("racer".into()), false, 0.0, true);
+        assert!(t.rule.is_some(), "its lighting shows");
+        assert_eq!(to_write(&t, &s, false, Some("racer")), Some(Write::Profile("games".into())));
+        // Meanwhile the receiver's background reads wait.
+        let gaming = crate::receiver::Allowed { wired: false, quiet: false, gaming: true, streaming: false };
+        let mut rx: crate::receiver::ReceiverSession = crate::receiver::ReceiverSession::default();
+        let t0 = std::time::Instant::now();
+        rx.set_path(Some("rx".into()), t0);
+        let later = t0 + crate::receiver::SETTLE;
+        assert_eq!(rx.tick(later, gaming, 0, |_| panic!("nothing is opened mid-game")), crate::receiver::Tick::Idle);
+    }
+
     #[test]
     fn a_rule_still_holds_after_the_program_updates() {
         let rules = vec![

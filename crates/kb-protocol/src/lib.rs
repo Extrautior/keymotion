@@ -9,4 +9,5 @@
 //! regardless of what the caller intended.
 
 pub mod aa;
+pub mod receiver;
 pub mod sonix;

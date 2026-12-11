@@ -43,7 +43,7 @@ interface NavItem {
   id: PageId;
   label: MessageKey;
   icon: LucideIcon;
-  /** Page needs this feature, which only the USB cable gives. */
+  /** Page needs this feature, which the USB cable or the 2.4 GHz receiver gives. */
   requires?: Feature;
 }
 
@@ -204,9 +204,9 @@ export function Sidebar() {
       : other
         ? t("unsupported.sub")
         : t("device.none.sub");
-  // Not green for the receiver alone: whether the keyboard is on behind it
-  // is not known yet.
-  const connected = !!kb && kb.connection !== "dongle";
+  // Not green for the receiver alone: only once the keyboard behind it
+  // answered.
+  const connected = !!kb && (kb.connection !== "dongle" || kb.receiverLink === "reachable");
 
   return (
     <aside

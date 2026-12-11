@@ -7,6 +7,7 @@ pub mod conflicts;
 pub mod detect;
 pub mod keymap;
 pub mod readback;
+pub mod receiver;
 pub mod screen_import;
 pub mod shape;
 pub mod sonix;

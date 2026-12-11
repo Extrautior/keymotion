@@ -105,10 +105,10 @@ pub fn budget_used(slots: &[Vec<MacroStep>]) -> usize {
     (slots.iter().map(Vec::len).sum::<usize>() + slots.len()) * 8
 }
 
-/// Encode the whole macro image; slot `i` of `slots` is macro `i`. The
-/// result is whole pages, ready to send after `04 15`. An empty list
-/// clears every macro.
-pub fn macro_image(slots: &[Vec<MacroStep>]) -> Result<Vec<u8>, Invalid> {
+/// Encode the macro directory and records without page padding or trailer
+/// (the vendor's length `T`); slot `i` of `slots` is macro `i`. The
+/// 2.4 GHz sender pages this itself ([`crate::receiver::macro_frames`]).
+pub fn macro_data(slots: &[Vec<MacroStep>]) -> Result<Vec<u8>, Invalid> {
     let slots = used(slots);
     if slots.len() > MAX_MACROS {
         return Err(Invalid::Macro("more than 100 macros"));
@@ -133,6 +133,14 @@ pub fn macro_image(slots: &[Vec<MacroStep>]) -> Result<Vec<u8>, Invalid> {
             img.extend_from_slice(&[0, 0, s.code, s.kind.type_byte(), lo, hi, 0, DELAY_TYPE]);
         }
     }
+    Ok(img)
+}
+
+/// Encode the whole macro image; slot `i` of `slots` is macro `i`. The
+/// result is whole pages, ready to send after `04 15`. An empty list
+/// clears every macro.
+pub fn macro_image(slots: &[Vec<MacroStep>]) -> Result<Vec<u8>, Invalid> {
+    let mut img = macro_data(slots)?;
     // The stock sender always leaves room after the data: one extra page
     // when it ends on a page boundary, otherwise the partial page plus one.
     let pages = img.len() / PAYLOAD + if img.len() % PAYLOAD == 0 { 1 } else { 2 };

@@ -21,6 +21,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use ts_rs::TS;
 
 const CALIBRATION_FILE: &str = "calibration.json";
 const CALIBRATION_VERSION: u32 = 1;
@@ -32,6 +33,8 @@ const MACROS_FILE: &str = "macros.json";
 const MACROS_VERSION: u32 = 1;
 const BATTERY_FILE: &str = "battery.json";
 const BATTERY_VERSION: u32 = 1;
+const KEYBOARD_SETTINGS_FILE: &str = "keyboard-settings.json";
+const KEYBOARD_SETTINGS_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 struct Versioned<T> {
@@ -252,9 +255,22 @@ pub struct StoredKeymap {
     /// refused ("AA" family).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The user confirmed this keyboard still has its factory key layout
+    /// (2.4 GHz, where it cannot report it): both layers are recorded as
+    /// all-default without reading or writing the keyboard
+    /// (`Request::AssumeFactoryKeymap`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub assumed: bool,
 }
 
 impl StoredKeymap {
+    pub fn layer(&self, layer: Layer) -> &StoredLayer {
+        match layer {
+            Layer::Base => &self.base,
+            Layer::Fn => &self.fn_layer,
+        }
+    }
+
     pub fn layer_mut(&mut self, layer: Layer) -> &mut StoredLayer {
         match layer {
             Layer::Base => &mut self.base,
@@ -314,6 +330,10 @@ impl StoredLayer {
             })
             .collect()
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn decode_entry(hex: &str) -> Option<KeyAction> {
@@ -423,6 +443,110 @@ pub fn save_macros(dir: &Path, macros: &MacroRecord) -> io::Result<()> {
     save(dir, MACROS_FILE, MACROS_VERSION, macros)
 }
 
+/// The keyboard's own options, as one `07 10` frame carries them over
+/// 2.4 GHz (`kb_protocol::receiver::settings_frame`). All six values are a
+/// single stored (flash) write, and the keyboard has no read-back, so this
+/// record is the app's only copy of what it last sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct KeyboardSettingsValues {
+    /// 0 = Momentary, 1 = Toggle.
+    pub fn_switch: u8,
+    /// 0 = never, 1 = 1 min, 2 = 5 min, 3 = 30 min.
+    pub sleep_time: u8,
+    /// 1–5 ("Level N").
+    pub key_respondtime: u8,
+    /// [disable Alt+Tab, disable Alt+F4, disable Win key].
+    pub locks: [bool; 3],
+}
+
+impl Default for KeyboardSettingsValues {
+    /// AJAZZ's own starting values (5 min sleep, Level 2, no locks, Fn
+    /// momentary), assumed rather than read: the app cannot read the
+    /// keyboard's current settings.
+    fn default() -> Self {
+        Self { fn_switch: 0, sleep_time: 2, key_respondtime: 2, locks: [false; 3] }
+    }
+}
+
+impl KeyboardSettingsValues {
+    /// The values in the ranges `kb_protocol::receiver::guard` accepts.
+    pub fn sanitized(self) -> Self {
+        Self {
+            fn_switch: self.fn_switch.min(1),
+            sleep_time: self.sleep_time.min(3),
+            key_respondtime: self.key_respondtime.clamp(1, 5),
+            locks: self.locks,
+        }
+    }
+}
+
+/// Where the stored keyboard options came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyboardSettingsSource {
+    /// Written by Keymotion and acknowledged by the keyboard.
+    Keymotion,
+    /// Read (read-only) from AJAZZ's app database; never written to it.
+    AjazzImport,
+    /// AJAZZ's defaults, shown until the user applies something: the
+    /// keyboard's current values are unknown.
+    AssumedDefault,
+}
+
+/// The options this app last sent to one keyboard, keyed by record id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredKeyboardSettings {
+    #[serde(flatten)]
+    pub values: KeyboardSettingsValues,
+    /// When this app last wrote them (Unix ms); `None`: never written by
+    /// this app, so `source` says where they come from.
+    pub written_ms: Option<u64>,
+    pub source: KeyboardSettingsSource,
+}
+
+impl Default for StoredKeyboardSettings {
+    fn default() -> Self {
+        Self::assumed_default()
+    }
+}
+
+impl StoredKeyboardSettings {
+    /// AJAZZ's defaults, labelled as unconfirmed.
+    pub fn assumed_default() -> Self {
+        Self {
+            values: KeyboardSettingsValues::default(),
+            written_ms: None,
+            source: KeyboardSettingsSource::AssumedDefault,
+        }
+    }
+
+    /// `values` (in the keyboard's ranges) as written by this app at
+    /// `written_ms`, or as imported/assumed when `written_ms` is `None`.
+    pub fn new(values: KeyboardSettingsValues, written_ms: Option<u64>, source: KeyboardSettingsSource) -> Self {
+        Self { values: values.sanitized(), written_ms, source }
+    }
+}
+
+/// What this app last sent to each keyboard's options. The keyboard cannot
+/// report them, so this file is the only record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyboardSettingsRecord {
+    /// Model id (record id) → the options last sent to it.
+    #[serde(default)]
+    pub models: BTreeMap<String, StoredKeyboardSettings>,
+}
+
+pub fn load_keyboard_settings(dir: &Path) -> KeyboardSettingsRecord {
+    load(dir, KEYBOARD_SETTINGS_FILE, KEYBOARD_SETTINGS_VERSION).unwrap_or_default()
+}
+
+pub fn save_keyboard_settings(dir: &Path, settings: &KeyboardSettingsRecord) -> io::Result<()> {
+    save(dir, KEYBOARD_SETTINGS_FILE, KEYBOARD_SETTINGS_VERSION, settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +648,33 @@ mod tests {
         let slots = rec.models["ajazz-ak980-pro"].image_slots();
         assert_eq!(slots.len(), 2);
         assert!(slots[1].is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keyboard_settings_round_trip_and_ranges() {
+        let dir = temp_dir("keyboard-settings");
+        assert_eq!(load_keyboard_settings(&dir), KeyboardSettingsRecord::default(), "none: nothing assumed on disk");
+        let values =
+            KeyboardSettingsValues { fn_switch: 1, sleep_time: 3, key_respondtime: 5, locks: [true, false, true] };
+        let mut rec = KeyboardSettingsRecord::default();
+        rec.models.insert(
+            "ajazz-ak980-pro".into(),
+            StoredKeyboardSettings::new(values, Some(1_794_000_000_000), KeyboardSettingsSource::Keymotion),
+        );
+        save_keyboard_settings(&dir, &rec).unwrap();
+        assert_eq!(load_keyboard_settings(&dir), rec);
+        let text = fs::read_to_string(dir.join(KEYBOARD_SETTINGS_FILE)).unwrap();
+        assert!(text.contains(r#""fnSwitch": 1"#), "{text}");
+        assert!(text.contains(r#""keyRespondtime": 5"#), "{text}");
+        assert!(text.contains(r#""source": "keymotion""#), "{text}");
+        // Out-of-range values are brought into the guard's ranges.
+        let bad = KeyboardSettingsValues { fn_switch: 9, sleep_time: 9, key_respondtime: 0, locks: [false; 3] };
+        assert_eq!(
+            bad.sanitized(),
+            KeyboardSettingsValues { fn_switch: 1, sleep_time: 3, key_respondtime: 1, locks: [false; 3] }
+        );
+        assert_eq!(StoredKeyboardSettings::assumed_default().values, KeyboardSettingsValues::default());
         let _ = fs::remove_dir_all(&dir);
     }
 
